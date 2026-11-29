@@ -11,8 +11,9 @@ use std::{
 use directories::ProjectDirs;
 use gpui_kit::{
     AppContext as _, ClickEvent, Context, DispatchPhase, Div, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, RenderImage,
-    ScrollDelta, ScrollStrategy, StatefulInteractiveElement as _, Styled as _, Window, canvas,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ParentElement as _, Render, RenderImage, ScrollDelta, ScrollStrategy,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas,
     component::{
         TitleBar, VirtualListScrollHandle, WindowExt,
         button::{Button, ButtonVariants},
@@ -27,7 +28,7 @@ use gpui_kit::{
 use image::{Frame, ImageBuffer, Rgba};
 use sanson_core::{
     Bitmap, DocId, DocMeta, Engine, FieldId, FieldValue, FormField, FormFieldKind, PdfError,
-    RenderTicket,
+    RenderTicket, geometry::UiRect,
 };
 use serde::{Deserialize, Serialize};
 
@@ -73,6 +74,15 @@ struct DragPreview {
     label: String,
 }
 
+struct SignaturePlacement {
+    bytes: Vec<u8>,
+    preview: Arc<RenderImage>,
+    page: Option<u32>,
+    drag_start: Option<(f32, f32)>,
+    rect: UiRect,
+    aspect_ratio: f32,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct RecentFiles(Vec<PathBuf>);
 
@@ -88,6 +98,7 @@ pub struct Workspace {
     failed_thumbnails: HashSet<u32>,
     failed_pages: HashMap<(u32, u32), String>,
     retired_images: Vec<Arc<RenderImage>>,
+    signature_checkerboard: Arc<RenderImage>,
     recent_files: Vec<PathBuf>,
     selected_pages: BTreeSet<u32>,
     form_fields: Vec<FormField>,
@@ -107,6 +118,9 @@ pub struct Workspace {
     visible_pages: std::ops::Range<usize>,
     visible_thumbnails: std::ops::Range<usize>,
     next_image_use: u64,
+    page_origins: HashMap<u32, (f32, f32)>,
+    signatures: Vec<PathBuf>,
+    signature_placement: Option<SignaturePlacement>,
     zoom: f32,
     password_path: Option<PathBuf>,
     password_input: gpui_kit::Entity<InputState>,
@@ -150,6 +164,10 @@ impl Workspace {
             failed_thumbnails: HashSet::new(),
             failed_pages: HashMap::new(),
             retired_images: Vec::new(),
+            signature_checkerboard: make_signature_checkerboard(),
+            page_origins: HashMap::new(),
+            signatures: read_signature_paths(),
+            signature_placement: None,
             recent_files: read_recent_files(),
             selected_pages: BTreeSet::new(),
             form_fields: Vec::new(),
@@ -613,6 +631,298 @@ impl Workspace {
         .detach();
     }
 
+    fn import_signature(&mut self, remove_white: bool, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(if remove_white {
+                "Import signature (remove white background)".into()
+            } else {
+                "Import signature image".into()
+            }),
+        });
+        let view = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(Ok(Some(paths))) = paths.await
+                && let Some(source) = paths.into_iter().next()
+            {
+                let result = cx
+                    .background_spawn(async move {
+                        let bytes = fs::read(&source).map_err(|error| error.to_string())?;
+                        let bytes = if remove_white {
+                            sanson_core::remove_white_background(&bytes, 235)
+                                .map_err(|error| error.to_string())?
+                        } else {
+                            image::load_from_memory(&bytes)
+                                .map_err(|error| format!("Unsupported signature image: {error}"))?;
+                            bytes
+                        };
+                        let directory = signature_directory().ok_or_else(|| {
+                            "Could not locate the Sanson PDF data folder.".to_owned()
+                        })?;
+                        fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+                        let stem = source
+                            .file_stem()
+                            .map(|stem| stem.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "signature".to_owned());
+                        let extension = if remove_white {
+                            "png".to_owned()
+                        } else {
+                            source
+                                .extension()
+                                .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
+                                .filter(|extension| {
+                                    matches!(extension.as_str(), "png" | "jpg" | "jpeg")
+                                })
+                                .unwrap_or_else(|| "png".to_owned())
+                        };
+                        let mut destination = directory.join(format!("{stem}.{extension}"));
+                        let mut suffix = 2;
+                        while destination.exists() {
+                            destination = directory.join(format!("{stem}-{suffix}.{extension}"));
+                            suffix += 1;
+                        }
+                        fs::write(&destination, &bytes).map_err(|error| error.to_string())?;
+                        Ok::<_, String>((destination, bytes))
+                    })
+                    .await;
+                let _ = view.update(cx, |workspace, cx| match result {
+                    Ok((path, bytes)) => {
+                        workspace.signatures.push(path);
+                        workspace.begin_signature_placement(bytes, cx);
+                    }
+                    Err(error) => {
+                        workspace.status = format!("Could not import signature: {error}");
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn begin_signature_placement(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        let Ok(image) = image::load_from_memory(&bytes) else {
+            self.status = "That signature image could not be decoded.".to_owned();
+            cx.notify();
+            return;
+        };
+        let image = image.to_rgba8();
+        let aspect_ratio = image.width() as f32 / image.height().max(1) as f32;
+        let Some(buffer) =
+            ImageBuffer::<Rgba<u8>, _>::from_raw(image.width(), image.height(), image.into_raw())
+        else {
+            self.status = "That signature image could not be previewed.".to_owned();
+            cx.notify();
+            return;
+        };
+        self.signature_placement = Some(SignaturePlacement {
+            bytes,
+            preview: Arc::new(RenderImage::new(vec![Frame::new(buffer)])),
+            page: None,
+            drag_start: None,
+            rect: UiRect {
+                left: 0.0,
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+            },
+            aspect_ratio,
+        });
+        self.status =
+            "Drag on a page to size the signature; press Enter to place, Esc to cancel.".to_owned();
+        cx.notify();
+    }
+
+    fn choose_saved_signature(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        match fs::read(&path) {
+            Ok(bytes) => self.begin_signature_placement(bytes, cx),
+            Err(error) => {
+                self.status = format!("Could not read signature image: {error}");
+                cx.notify();
+            }
+        }
+    }
+
+    fn begin_signature_drag(
+        &mut self,
+        page: u32,
+        pointer_x: f32,
+        pointer_y: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((origin_x, origin_y)) = self.page_origins.get(&page).copied() else {
+            return;
+        };
+        let Some((page_width, page_height)) = self
+            .document
+            .as_ref()
+            .and_then(|document| document.page_sizes.get(page as usize))
+            .map(|size| (size.width_pt, size.height_pt))
+        else {
+            return;
+        };
+        let local_x = ((pointer_x - origin_x) / self.zoom).clamp(0.0, page_width);
+        let local_y = ((pointer_y - origin_y) / self.zoom).clamp(0.0, page_height);
+        let Some(placement) = self.signature_placement.as_mut() else {
+            return;
+        };
+        placement.page = Some(page);
+        placement.drag_start = Some((local_x, local_y));
+        placement.rect = UiRect {
+            left: local_x,
+            top: local_y,
+            right: local_x,
+            bottom: local_y,
+        };
+        cx.notify();
+    }
+
+    fn update_signature_drag(
+        &mut self,
+        page: u32,
+        pointer_x: f32,
+        pointer_y: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((origin_x, origin_y)) = self.page_origins.get(&page).copied() else {
+            return;
+        };
+        let Some((page_width, page_height)) = self
+            .document
+            .as_ref()
+            .and_then(|document| document.page_sizes.get(page as usize))
+            .map(|size| (size.width_pt, size.height_pt))
+        else {
+            return;
+        };
+        let local_x = ((pointer_x - origin_x) / self.zoom).clamp(0.0, page_width);
+        let local_y = ((pointer_y - origin_y) / self.zoom).clamp(0.0, page_height);
+        let Some(placement) = self
+            .signature_placement
+            .as_mut()
+            .filter(|placement| placement.page == Some(page))
+        else {
+            return;
+        };
+        let Some((start_x, start_y)) = placement.drag_start else {
+            return;
+        };
+        let delta_x = (local_x - start_x).abs();
+        let delta_y = (local_y - start_y).abs();
+        let (width, height) = if delta_x >= delta_y * placement.aspect_ratio {
+            (delta_x, delta_x / placement.aspect_ratio)
+        } else {
+            (delta_y * placement.aspect_ratio, delta_y)
+        };
+        let scale = 1.0_f32
+            .min(page_width / width.max(f32::EPSILON))
+            .min(page_height / height.max(f32::EPSILON));
+        let width = width * scale;
+        let height = height * scale;
+        placement.rect = UiRect {
+            left: start_x.min(local_x).min(page_width - width),
+            top: start_y.min(local_y).min(page_height - height),
+            right: start_x.min(local_x).min(page_width - width) + width,
+            bottom: start_y.min(local_y).min(page_height - height) + height,
+        };
+        cx.notify();
+    }
+
+    fn end_signature_drag(&mut self, page: u32, cx: &mut Context<Self>) {
+        let Some((page_width, page_height)) = self
+            .document
+            .as_ref()
+            .and_then(|document| document.page_sizes.get(page as usize))
+            .map(|size| (size.width_pt, size.height_pt))
+        else {
+            return;
+        };
+        let Some(placement) = self
+            .signature_placement
+            .as_mut()
+            .filter(|placement| placement.page == Some(page))
+        else {
+            return;
+        };
+        if placement.rect.right - placement.rect.left < 2.0
+            || placement.rect.bottom - placement.rect.top < 2.0
+        {
+            let width = 120.0_f32
+                .min(page_width * 0.35)
+                .min(page_height * 0.35 * placement.aspect_ratio);
+            let height = width / placement.aspect_ratio;
+            let left = placement.drag_start.map_or(0.0, |point| point.0);
+            let top = placement.drag_start.map_or(0.0, |point| point.1);
+            let left = left.min(page_width - width);
+            let top = top.min(page_height - height);
+            placement.rect = UiRect {
+                left,
+                top,
+                right: left + width,
+                bottom: top + height,
+            };
+        }
+        placement.drag_start = None;
+        cx.notify();
+    }
+
+    fn handle_signature_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.signature_placement.is_none() {
+            return false;
+        }
+        if key.eq_ignore_ascii_case("escape") {
+            self.signature_placement = None;
+            self.status = "Signature placement cancelled.".to_owned();
+            cx.notify();
+            return true;
+        }
+        if !key.eq_ignore_ascii_case("enter") {
+            return false;
+        }
+        let Some((engine, doc)) = self.engine.clone().zip(self.current_doc) else {
+            return true;
+        };
+        let Some(placement) = self.signature_placement.take() else {
+            return true;
+        };
+        let Some(page) = placement.page else {
+            self.signature_placement = Some(placement);
+            self.status = "Drag the signature onto a page before placing it.".to_owned();
+            cx.notify();
+            return true;
+        };
+        if placement.rect.right <= placement.rect.left
+            || placement.rect.bottom <= placement.rect.top
+        {
+            self.signature_placement = Some(placement);
+            self.status = "Drag to size the signature before placing it.".to_owned();
+            cx.notify();
+            return true;
+        }
+        let operation_engine = engine.clone();
+        let operation = async move {
+            operation_engine
+                .place_image(doc, page, placement.bytes, placement.rect)
+                .await
+        };
+        self.start_page_mutation(
+            operation,
+            "Placing signature stamp…",
+            window.window_handle(),
+            engine,
+            doc,
+            cx,
+        );
+        true
+    }
+
     fn submit_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.password_path.clone() else {
             return;
@@ -991,13 +1301,84 @@ impl Workspace {
                     .child("Rendering page…")
                     .into_any_element()
             });
-        let page_surface = page_surface.child(form_overlay::render_page(
-            self,
-            page as u32,
-            zoom,
-            window,
-            cx,
-        ));
+        let page_origin_view = cx.entity().downgrade();
+        let page_origin = canvas(
+            |bounds, _, _| (bounds.origin.x.as_f32(), bounds.origin.y.as_f32()),
+            move |_, origin, _, app| {
+                let _ = page_origin_view.update(app, |workspace, _| {
+                    workspace.page_origins.insert(page as u32, origin);
+                });
+            },
+        )
+        .absolute()
+        .size_full();
+        let mut page_surface = page_surface
+            .child(page_origin)
+            .child(form_overlay::render_page(
+                self,
+                page as u32,
+                zoom,
+                window,
+                cx,
+            ));
+        if let Some((preview, rect)) = self
+            .signature_placement
+            .as_ref()
+            .filter(|placement| placement.page == Some(page as u32))
+            .map(|placement| (placement.preview.clone(), placement.rect))
+        {
+            page_surface = page_surface.child(
+                div()
+                    .absolute()
+                    .left(px(rect.left * zoom))
+                    .top(px(rect.top * zoom))
+                    .w(px((rect.right - rect.left).max(1.0) * zoom))
+                    .h(px((rect.bottom - rect.top).max(1.0) * zoom))
+                    .border_1()
+                    .border_color(gpui_kit::rgb(0x3478f6))
+                    .child(
+                        div()
+                            .relative()
+                            .size_full()
+                            .child(
+                                img(self.signature_checkerboard.clone())
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full(),
+                            )
+                            .child(img(preview).absolute().top_0().left_0().size_full()),
+                    ),
+            );
+        }
+        page_surface = page_surface
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {
+                    workspace.begin_signature_drag(
+                        page as u32,
+                        event.position.x.as_f32(),
+                        event.position.y.as_f32(),
+                        cx,
+                    );
+                }),
+            )
+            .on_mouse_move(
+                cx.listener(move |workspace, event: &MouseMoveEvent, _, cx| {
+                    workspace.update_signature_drag(
+                        page as u32,
+                        event.position.x.as_f32(),
+                        event.position.y.as_f32(),
+                        cx,
+                    );
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |workspace, _, _, cx| {
+                    workspace.end_signature_drag(page as u32, cx);
+                }),
+            );
         div()
             .w_full()
             .h(px(row_height))
@@ -1725,6 +2106,17 @@ fn make_render_image(bitmap: Bitmap) -> Result<Arc<RenderImage>, String> {
     Ok(Arc::new(RenderImage::new(vec![Frame::new(image)])))
 }
 
+fn make_signature_checkerboard() -> Arc<RenderImage> {
+    let image = ImageBuffer::from_fn(128, 128, |x, y| {
+        if (x / 16 + y / 16) % 2 == 0 {
+            Rgba([236, 239, 243, 255])
+        } else {
+            Rgba([177, 186, 197, 255])
+        }
+    });
+    Arc::new(RenderImage::new(vec![Frame::new(image)]))
+}
+
 fn fitted_thumbnail_size(width: f32, height: f32) -> (f32, f32) {
     if width <= 0.0 || height <= 0.0 {
         return (104.0, 136.0);
@@ -1736,6 +2128,50 @@ fn fitted_thumbnail_size(width: f32, height: f32) -> (f32, f32) {
 fn recent_file_path() -> Option<PathBuf> {
     ProjectDirs::from("com", "Sanson", "SansonPDF")
         .map(|dirs| dirs.data_local_dir().join("recent.json"))
+}
+
+fn signature_directory() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .map(|path| path.join("SansonPDF").join("signatures"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(|path| {
+            PathBuf::from(path)
+                .join("Library")
+                .join("Application Support")
+                .join("SansonPDF")
+                .join("signatures")
+        })
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        ProjectDirs::from("com", "Sanson", "SansonPDF")
+            .map(|dirs| dirs.data_local_dir().join("signatures"))
+    }
+}
+
+fn read_signature_paths() -> Vec<PathBuf> {
+    let Some(directory) = signature_directory() else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut signatures: Vec<_> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
+                .is_some_and(|extension| matches!(extension.as_str(), "png" | "jpg" | "jpeg"))
+        })
+        .collect();
+    signatures.sort();
+    signatures
 }
 
 fn read_recent_files() -> Vec<PathBuf> {
@@ -1938,6 +2374,39 @@ impl Render for Workspace {
                             workspace.save_as(window, false, cx)
                         })),
                 );
+            operations_toolbar =
+                operations_toolbar
+                    .child(
+                        Button::new("import-signature")
+                            .ghost()
+                            .label("Import signature…")
+                            .on_click(cx.listener(|workspace, _, _, cx| {
+                                workspace.import_signature(false, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("import-signature-remove-white")
+                            .ghost()
+                            .label("Remove white…")
+                            .on_click(cx.listener(|workspace, _, _, cx| {
+                                workspace.import_signature(true, cx)
+                            })),
+                    );
+            for (index, path) in self.signatures.clone().into_iter().enumerate() {
+                let label = path
+                    .file_stem()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| format!("Signature {}", index + 1));
+                let selected_path = path.clone();
+                operations_toolbar = operations_toolbar.child(
+                    Button::new(format!("saved-signature-{index}"))
+                        .ghost()
+                        .label(label)
+                        .on_click(cx.listener(move |workspace, _, _, cx| {
+                            workspace.choose_saved_signature(selected_path.clone(), cx)
+                        })),
+                );
+            }
             if !self.form_fields.is_empty() {
                 operations_toolbar = operations_toolbar.child(
                     Button::new("flatten-forms")
@@ -2065,6 +2534,16 @@ impl Render for Workspace {
         root.on_key_down(move |event, window, app| {
             let modifiers = event.keystroke.modifiers;
             let key = event.keystroke.key.clone();
+            if key_view
+                .update(app, |workspace, cx| {
+                    workspace.handle_signature_key(&key, window, cx)
+                })
+                .unwrap_or(false)
+            {
+                window.prevent_default();
+                app.stop_propagation();
+                return;
+            }
             if modifiers.control || modifiers.platform {
                 let shift = modifiers.shift;
                 key_view

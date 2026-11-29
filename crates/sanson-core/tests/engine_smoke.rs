@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
 use futures::executor::block_on;
+use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+use sanson_core::geometry::UiRect;
 use sanson_core::{Engine, FieldValue, FormFieldKind, PdfError, parse_page_range};
 
 #[test]
@@ -363,6 +365,109 @@ fn flattening_forms_removes_widgets_and_preserves_visible_content() {
     }
 }
 
+#[test]
+fn signature_images_are_embedded_saved_and_rendered_in_visible_coordinates() {
+    let directory = tempfile::tempdir().expect("temporary test directory should be created");
+    let source_path = directory.path().join("signature-source.pdf");
+    let output_path = directory.path().join("signature-output.pdf");
+    write_test_pdf(&source_path, &[(612, 792)]);
+    let mut png = RgbaImage::from_pixel(32, 32, Rgba([0, 0, 0, 0]));
+    for offset in 0..32 {
+        png.put_pixel(offset, 15, Rgba([35, 70, 140, 255]));
+    }
+    for offset in 4..9 {
+        png.put_pixel(15, offset, Rgba([35, 70, 140, 255]));
+    }
+    let png = encode_image(DynamicImage::ImageRgba8(png), ImageFormat::Png);
+    let mut jpeg_image = RgbaImage::from_pixel(32, 32, Rgba([248, 248, 248, 255]));
+    for offset in 0..32 {
+        jpeg_image.put_pixel(offset, 15, Rgba([20, 30, 40, 255]));
+    }
+    let jpeg = encode_image(DynamicImage::ImageRgba8(jpeg_image), ImageFormat::Jpeg);
+
+    let engine = Engine::start().expect("PDFium should be installed for this smoke test");
+    let meta = block_on(engine.open(source_path, None)).expect("signature source should open");
+    let meta = block_on(engine.place_image(
+        meta.id,
+        0,
+        png,
+        UiRect {
+            left: 300.0,
+            top: 300.0,
+            right: 360.0,
+            bottom: 360.0,
+        },
+    ))
+    .expect("PNG signature should be placed");
+    assert!(meta.dirty);
+    let meta = block_on(engine.place_image(
+        meta.id,
+        0,
+        jpeg,
+        UiRect {
+            left: 380.0,
+            top: 300.0,
+            right: 440.0,
+            bottom: 360.0,
+        },
+    ))
+    .expect("JPEG signature should be placed");
+    assert!(meta.dirty);
+    assert!(matches!(
+        block_on(engine.place_image(
+            meta.id,
+            0,
+            vec![1, 2, 3],
+            UiRect {
+                left: 10.0,
+                top: 10.0,
+                right: 20.0,
+                bottom: 20.0,
+            }
+        )),
+        Err(PdfError::InvalidImage)
+    ));
+    assert!(matches!(
+        block_on(engine.place_image(
+            meta.id,
+            0,
+            vec![],
+            UiRect {
+                left: 600.0,
+                top: 780.0,
+                right: 620.0,
+                bottom: 800.0,
+            }
+        )),
+        Err(PdfError::InvalidImage)
+    ));
+
+    block_on(engine.save(meta.id, output_path.clone())).expect("signed copy should save");
+    let saved_bytes = std::fs::read(&output_path).expect("saved PDF should be readable");
+    assert!(!saved_bytes.is_empty(), "saved PDF should not be empty");
+    let reopened = block_on(engine.open(output_path, None)).expect("saved PDF should reopen");
+    let bitmap = block_on(engine.render_page(reopened.id, 0, 1.0))
+        .expect("signature page should render after reopening");
+    assert!(has_non_white_pixel_in_rect(
+        &bitmap.pixels,
+        bitmap.width,
+        305,
+        305,
+        350,
+        355
+    ));
+    assert!(has_non_white_pixel_in_rect(
+        &bitmap.pixels,
+        bitmap.width,
+        385,
+        305,
+        430,
+        355
+    ));
+    block_on(engine.close(meta.id)).expect("signature source document should close");
+    block_on(engine.close(reopened.id)).expect("signature output should close");
+}
+
 fn write_test_pdf(path: &std::path::Path, page_sizes: &[(u32, u32)]) {
     use std::fmt::Write as _;
 
@@ -410,4 +515,28 @@ fn write_test_pdf(path: &std::path::Path, page_sizes: &[(u32, u32)]) {
     );
     bytes.extend_from_slice(xref.as_bytes());
     std::fs::write(path, bytes).expect("fixture PDF should be written");
+}
+
+fn encode_image(image: DynamicImage, format: ImageFormat) -> Vec<u8> {
+    let mut output = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut output, format)
+        .expect("signature fixture image should encode");
+    output.into_inner()
+}
+
+fn has_non_white_pixel_in_rect(
+    pixels: &[u8],
+    width: u32,
+    left: u32,
+    top: u32,
+    right: u32,
+    bottom: u32,
+) -> bool {
+    (top..bottom).any(|y| {
+        (left..right).any(|x| {
+            let offset = ((y * width + x) * 4) as usize;
+            pixels[offset] < 230 || pixels[offset + 1] < 230 || pixels[offset + 2] < 230
+        })
+    })
 }

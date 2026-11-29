@@ -77,6 +77,18 @@ outside the viewport. The left sidebar provides page thumbnails and recently ope
 Opened PDFs are backed by in-memory bytes so the app can atomically replace the source file
 on Windows. This uses additional memory approximately equal to the PDF file size.
 
+## Visual signatures (M4)
+
+- Import a PNG or JPEG signature image, or choose a saved stamp from the operations toolbar.
+- Choose **Remove white…** to turn a near-white background into soft transparency before saving
+  the stamp. This is an image edit, not a digital-signature operation.
+- Drag across a page to size the stamp without changing its aspect ratio. Press Enter to place
+  it, or Esc to cancel; save the PDF to keep the image stamp.
+- Imported stamps are stored in the Sanson PDF signatures data folder for reuse.
+
+Signatures are visual image stamps only. They do not certify a PDF or provide cryptographic
+identity, tamper detection, or certificate-based signing.
+
 ## Glass screenshots
 
 Windows 11 M0 capture:

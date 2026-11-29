@@ -247,10 +247,17 @@ Core list/set fields; overlaid inputs at `rect * zoom`; tab order; re-render aft
 **Done when:** values show in Adobe Reader / Edge / Preview.
 
 ### M4 — Visual signature
-Signature pad (smoothed strokes, Clear, Save, Import), transparent PNG ≥ 600 px; saved in
-`%APPDATA%\SansonPDF\signatures\` / `~/Library/Application Support/SansonPDF/signatures/`;
-place with aspect-locked drag/resize → `place_image`.
+Import PNG/JPEG signature images, optionally remove a near-white background, save reusable
+stamps in `%APPDATA%\SansonPDF\signatures\` /
+`~/Library/Application Support/SansonPDF/signatures/`, and place with aspect-locked drag/resize
+→ `place_image`.
 **Done when:** signature visible in other viewers after save.
+
+M4 implementation note: imported PNG/JPEG stamps can optionally have near-white pixels
+converted to transparency, are saved for reuse in the app's signatures folder, and can be
+drag-sized on a page with aspect ratio preserved. These are visual image stamps only, not
+cryptographic or certificate-backed digital signatures. Certificate/PAdES signing remains
+future work.
 
 ### M5 — Tools + CLI
 Core (with tests) → UI (Tools menu + glass Tools panel, dialogs, live previews) → CLI. Order:

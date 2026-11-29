@@ -6022,6 +6022,7 @@ version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
  "futures",
+ "image",
  "lopdf",
  "pdfium-render",
  "tempfile",

@@ -42,6 +42,10 @@ pub enum PdfError {
     ReadOnlyFormField,
     #[error("the value is not valid for this form field")]
     InvalidFormValue,
+    #[error("the image data is invalid or unsupported")]
+    InvalidImage,
+    #[error("the image placement rectangle is invalid or outside the visible page")]
+    InvalidImageRect,
     #[error("file operation failed: {0}")]
     Io(String),
 }

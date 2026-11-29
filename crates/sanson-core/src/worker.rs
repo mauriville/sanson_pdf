@@ -16,7 +16,7 @@ use pdfium_render::prelude::{
 
 use crate::{
     Bitmap, DocId, DocMeta, FieldId, FieldValue, FormField, PageSize, PdfError, RenderTicket,
-    forms, loader::bind_pdfium,
+    forms, geometry::UiRect, loader::bind_pdfium, signature,
 };
 
 pub(super) enum Command {
@@ -88,6 +88,13 @@ pub(super) enum Command {
     },
     FlattenForms {
         doc: DocId,
+        reply: oneshot::Sender<Result<DocMeta, PdfError>>,
+    },
+    PlaceImage {
+        doc: DocId,
+        page: u32,
+        image: Vec<u8>,
+        rect: UiRect,
         reply: oneshot::Sender<Result<DocMeta, PdfError>>,
     },
 }
@@ -291,6 +298,22 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                     .and_then(|document| {
                         forms::flatten_form_fields(document)?;
                         document_meta(doc, document, true)
+                    });
+                let _ = reply.send(result);
+            }
+            Command::PlaceImage {
+                doc,
+                page,
+                image,
+                rect,
+                reply,
+            } => {
+                let result = documents
+                    .get_mut(&doc)
+                    .ok_or(PdfError::UnknownDocument(doc))
+                    .and_then(|document| {
+                        signature::place_image(document, page, &image, rect)
+                            .and_then(|()| document_meta(doc, document, true))
                     });
                 let _ = reply.send(result);
             }

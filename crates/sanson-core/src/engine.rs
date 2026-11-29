@@ -10,7 +10,7 @@ use std::{
 use crossbeam_channel::Sender;
 use futures::channel::oneshot;
 
-use crate::{FieldId, FieldValue, FormField, PdfError, worker::Command};
+use crate::{FieldId, FieldValue, FormField, PdfError, geometry::UiRect, worker::Command};
 
 pub type DocId = u64;
 type RenderVersions = HashMap<(DocId, u32, RenderKind), u64>;
@@ -346,6 +346,27 @@ impl Engine {
         let (reply, response) = oneshot::channel();
         self.tx
             .send(Command::FlattenForms { doc, reply })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        response.await.map_err(|_| PdfError::WorkerStopped)?
+    }
+
+    /// Places a PNG or JPEG signature image in visible page coordinates.
+    pub async fn place_image(
+        &self,
+        doc: DocId,
+        page: u32,
+        image: Vec<u8>,
+        rect: UiRect,
+    ) -> Result<DocMeta, PdfError> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::PlaceImage {
+                doc,
+                page,
+                image,
+                rect,
+                reply,
+            })
             .map_err(|_| PdfError::WorkerStopped)?;
         response.await.map_err(|_| PdfError::WorkerStopped)?
     }
