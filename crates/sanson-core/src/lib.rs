@@ -7,6 +7,7 @@ pub mod geometry;
 mod loader;
 mod pages;
 mod signature;
+pub mod tools;
 mod worker;
 
 pub use engine::{Bitmap, DocId, DocMeta, Engine, PageSize, RenderTicket};

@@ -46,6 +46,8 @@ pub enum PdfError {
     InvalidImage,
     #[error("the image placement rectangle is invalid or outside the visible page")]
     InvalidImageRect,
+    #[error("PDF tool failed: {0}")]
+    Tool(String),
     #[error("file operation failed: {0}")]
     Io(String),
 }

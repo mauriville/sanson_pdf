@@ -1,18 +1,44 @@
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{Mutex, MutexGuard, OnceLock},
+};
 
 use futures::executor::block_on;
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use sanson_core::geometry::UiRect;
-use sanson_core::{Engine, FieldValue, FormFieldKind, PdfError, parse_page_range};
+use sanson_core::{
+    Engine, FieldValue, FormFieldKind, PdfError, parse_page_range,
+    tools::{
+        ImageFormat as PdfImageFormat, ImagesToPdfOptions, PageFit, ProtectOptions,
+        ProtectPermissions, SplitMode, images_to_pdf, pdf_to_images, protect_pdf, split_pdf,
+        unlock_pdf,
+    },
+};
+
+static PDFIUM_TEST_LOCK: Mutex<()> = Mutex::new(());
+static PDFIUM_ENGINE: OnceLock<Engine> = OnceLock::new();
+
+fn lock_pdfium() -> MutexGuard<'static, ()> {
+    PDFIUM_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn test_engine() -> Engine {
+    PDFIUM_ENGINE
+        .get_or_init(|| Engine::start().expect("PDFium should be installed for smoke tests"))
+        .clone()
+}
 
 #[test]
 fn opens_and_renders_the_sample_pdf_on_the_worker() {
+    let _pdfium_guard = lock_pdfium();
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join("test-files")
         .join("sample.pdf");
 
-    let engine = Engine::start().expect("PDFium should be installed for this smoke test");
+    let engine = test_engine();
     let meta = block_on(engine.open(workspace, None)).expect("sample PDF should open");
     assert_eq!(meta.page_count, 1);
     assert_eq!(meta.page_sizes[0].width_pt, 612.0);
@@ -101,6 +127,7 @@ fn opens_and_renders_the_sample_pdf_on_the_worker() {
 
 #[test]
 fn page_operations_save_extract_merge_and_round_trip() {
+    let _pdfium_guard = lock_pdfium();
     let directory = tempfile::tempdir().expect("temporary test directory should be created");
     let source_path = directory.path().join("operations.pdf");
     write_test_pdf(
@@ -117,7 +144,7 @@ fn page_operations_save_extract_merge_and_round_trip() {
         Err(PdfError::PageOutOfBounds { .. })
     ));
 
-    let engine = Engine::start().expect("PDFium should be installed for this smoke test");
+    let engine = test_engine();
     let mut meta =
         block_on(engine.open(source_path.clone(), None)).expect("operation fixture should open");
     assert_eq!(meta.page_count, 4);
@@ -238,12 +265,13 @@ fn page_operations_save_extract_merge_and_round_trip() {
 
 #[test]
 fn form_fields_can_be_read_filled_and_reopened() {
+    let _pdfium_guard = lock_pdfium();
     let directory = tempfile::tempdir().expect("temporary test directory should be created");
     let path = directory.path().join("form-sample.pdf");
     let fixture =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-files/form-sample.pdf");
     std::fs::copy(fixture, &path).expect("generated form sample should be available");
-    let engine = Engine::start().expect("PDFium should be installed for this smoke test");
+    let engine = test_engine();
     let meta = block_on(engine.open(path.clone(), None)).expect("form fixture should open");
     let fields = block_on(engine.form_fields(meta.id)).expect("form widgets should enumerate");
     assert_eq!(fields.len(), 8, "{fields:#?}");
@@ -327,11 +355,12 @@ fn form_fields_can_be_read_filled_and_reopened() {
 
 #[test]
 fn flattening_forms_removes_widgets_and_preserves_visible_content() {
+    let _pdfium_guard = lock_pdfium();
     let directory = tempfile::tempdir().expect("temporary test directory should be created");
     let fixture =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-files/form-sample.pdf");
     let output = directory.path().join("flattened.pdf");
-    let engine = Engine::start().expect("PDFium should be installed for this smoke test");
+    let engine = test_engine();
     let meta = block_on(engine.open(fixture, None)).expect("form sample should open");
     let flattened = block_on(engine.flatten_forms(meta.id)).expect("form should flatten");
     assert!(flattened.dirty);
@@ -367,6 +396,7 @@ fn flattening_forms_removes_widgets_and_preserves_visible_content() {
 
 #[test]
 fn signature_images_are_embedded_saved_and_rendered_in_visible_coordinates() {
+    let _pdfium_guard = lock_pdfium();
     let directory = tempfile::tempdir().expect("temporary test directory should be created");
     let source_path = directory.path().join("signature-source.pdf");
     let output_path = directory.path().join("signature-output.pdf");
@@ -385,7 +415,7 @@ fn signature_images_are_embedded_saved_and_rendered_in_visible_coordinates() {
     }
     let jpeg = encode_image(DynamicImage::ImageRgba8(jpeg_image), ImageFormat::Jpeg);
 
-    let engine = Engine::start().expect("PDFium should be installed for this smoke test");
+    let engine = test_engine();
     let meta = block_on(engine.open(source_path, None)).expect("signature source should open");
     let meta = block_on(engine.place_image(
         meta.id,
@@ -466,6 +496,144 @@ fn signature_images_are_embedded_saved_and_rendered_in_visible_coordinates() {
     ));
     block_on(engine.close(meta.id)).expect("signature source document should close");
     block_on(engine.close(reopened.id)).expect("signature output should close");
+}
+
+#[test]
+fn split_and_image_conversion_tools_round_trip_pdf_pages() {
+    let _pdfium_guard = lock_pdfium();
+    let directory = tempfile::tempdir().expect("temporary test directory should be created");
+    let source_path = directory.path().join("tool-source.pdf");
+    let split_directory = directory.path().join("split");
+    let rendered_directory = directory.path().join("rendered");
+    let images_pdf = directory.path().join("images.pdf");
+    write_test_pdf(&source_path, &[(612, 792); 4]);
+
+    let split_paths = split_pdf(&source_path, &split_directory, SplitMode::PagesPerFile(2))
+        .expect("PDF should split into two-page groups");
+    assert_eq!(split_paths.len(), 2);
+    for path in &split_paths {
+        let chunk = lopdf::Document::load(path).expect("split PDF should be parseable");
+        assert_eq!(chunk.get_pages().len(), 2);
+    }
+
+    let engine = test_engine();
+    let rendered = block_on(pdf_to_images(
+        &engine,
+        &source_path,
+        &rendered_directory,
+        72.0,
+        PdfImageFormat::Png,
+        None,
+    ))
+    .expect("PDF pages should render to image files");
+    assert_eq!(rendered.len(), 4);
+    let first_page = image::open(&rendered[0]).expect("rendered page image should decode");
+    assert_eq!(first_page.width(), 612);
+    assert_eq!(first_page.height(), 792);
+
+    let first_image_path = directory.path().join("first.png");
+    let second_image_path = directory.path().join("second.jpg");
+    let first_image = RgbaImage::from_pixel(80, 40, Rgba([210, 30, 40, 255]));
+    let second_image = RgbaImage::from_pixel(40, 80, Rgba([20, 70, 210, 255]));
+    std::fs::write(
+        &first_image_path,
+        encode_image(DynamicImage::ImageRgba8(first_image), ImageFormat::Png),
+    )
+    .expect("PNG fixture should be written");
+    std::fs::write(
+        &second_image_path,
+        encode_image(DynamicImage::ImageRgba8(second_image), ImageFormat::Jpeg),
+    )
+    .expect("JPEG fixture should be written");
+    images_to_pdf(
+        &[first_image_path, second_image_path],
+        &images_pdf,
+        ImagesToPdfOptions {
+            dpi: 72.0,
+            page_fit: PageFit::Letter,
+        },
+    )
+    .expect("image files should convert to a letter-sized PDF");
+
+    let meta = block_on(engine.open(images_pdf, None)).expect("image PDF should open");
+    assert_eq!(meta.page_count, 2);
+    assert_eq!(meta.page_sizes[0].width_pt, 612.0);
+    assert_eq!(meta.page_sizes[0].height_pt, 792.0);
+    let bitmap =
+        block_on(engine.render_page(meta.id, 0, 0.5)).expect("converted page should render");
+    assert!(has_non_white_pixel_in_rect(
+        &bitmap.pixels,
+        bitmap.width,
+        100,
+        100,
+        250,
+        250,
+    ));
+    block_on(engine.close(meta.id)).expect("image PDF should close");
+}
+
+#[test]
+fn protection_uses_aes_256_revision_6_and_unlocks_only_with_the_password() {
+    let _pdfium_guard = lock_pdfium();
+    let directory = tempfile::tempdir().expect("temporary test directory should be created");
+    let source_path = directory.path().join("security-source.pdf");
+    let protected_path = directory.path().join("protected.pdf");
+    let unlocked_path = directory.path().join("unlocked.pdf");
+    write_test_pdf(&source_path, &[(612, 792)]);
+
+    protect_pdf(
+        &source_path,
+        &protected_path,
+        ProtectOptions {
+            user_password: "sanson-test-password",
+            owner_password: Some("owner-test-password"),
+            permissions: ProtectPermissions {
+                allow_print: false,
+                allow_high_quality_print: false,
+                allow_modify: false,
+                allow_copy: false,
+                allow_annotations: false,
+                allow_form_filling: false,
+                allow_assembly: false,
+            },
+        },
+    )
+    .expect("source PDF should be protected with AES-256");
+
+    let protected_bytes = std::fs::read(&protected_path).expect("protected PDF should be readable");
+    assert!(
+        String::from_utf8_lossy(&protected_bytes).contains("/AESV3"),
+        "AES-256 crypt filter should be encoded"
+    );
+    let decrypted = lopdf::Document::load_mem_with_options(
+        &protected_bytes,
+        lopdf::LoadOptions::with_password("sanson-test-password"),
+    )
+    .expect("user password should decrypt R6 document");
+    assert_eq!(
+        decrypted
+            .encryption_state
+            .as_ref()
+            .map(lopdf::EncryptionState::revision),
+        Some(6),
+        "the security handler should use revision 6"
+    );
+    assert!(
+        unlock_pdf(&protected_path, &unlocked_path, "incorrect-password").is_err(),
+        "wrong passwords should not unlock the PDF"
+    );
+    unlock_pdf(&protected_path, &unlocked_path, "sanson-test-password")
+        .expect("correct password should unlock the PDF");
+
+    let engine = test_engine();
+    let protected = block_on(engine.open(protected_path, Some("sanson-test-password".to_owned())))
+        .expect("PDFium should open AES-256 R6 output");
+    assert!(protected.encrypted);
+    let unlocked = block_on(engine.open(unlocked_path, None))
+        .expect("unlocked output should no longer need a password");
+    assert!(!unlocked.encrypted);
+    block_on(engine.close(protected.id)).expect("protected PDF should close");
+    block_on(engine.close(unlocked.id)).expect("unlocked PDF should close");
 }
 
 fn write_test_pdf(path: &std::path::Path, page_sizes: &[(u32, u32)]) {
