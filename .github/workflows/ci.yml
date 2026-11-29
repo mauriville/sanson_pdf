@@ -27,7 +27,7 @@ jobs:
         run: .\scripts\get-pdfium.ps1
       - name: Install PDFium (macOS)
         if: runner.os == 'macOS'
-        run: ./scripts/get-pdfium.sh
+        run: bash ./scripts/get-pdfium.sh
       - name: Test
         run: cargo test --workspace
       - name: Build
