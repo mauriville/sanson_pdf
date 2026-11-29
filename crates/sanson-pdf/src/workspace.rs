@@ -108,6 +108,8 @@ struct AppSettings {
     #[serde(default)]
     appearance: AppearancePreference,
     #[serde(default)]
+    color_theme: theme::ColorTheme,
+    #[serde(default)]
     reduce_transparency: bool,
 }
 
@@ -155,6 +157,7 @@ pub struct Workspace {
     active_dialog: Option<WorkspaceDialog>,
     pending_action: Option<PendingAction>,
     appearance_preference: AppearancePreference,
+    color_theme: theme::ColorTheme,
     reduce_transparency: bool,
     status: String,
     pdfium_error: Option<String>,
@@ -231,6 +234,7 @@ impl Workspace {
             active_dialog: None,
             pending_action: None,
             appearance_preference: settings.appearance,
+            color_theme: settings.color_theme,
             reduce_transparency: settings.reduce_transparency,
             status,
             pdfium_error,
@@ -258,13 +262,40 @@ impl Workspace {
             AppearancePreference::Light => ThemeMode::Light,
             AppearancePreference::Dark => ThemeMode::Dark,
         };
-        theme::set_appearance(mode.is_dark(), self.reduce_transparency);
+        theme::set_appearance(mode.is_dark(), self.reduce_transparency, self.color_theme);
         Theme::change(mode, None, cx);
+        let palette = theme::Palette::for_theme(self.color_theme, mode.is_dark());
+        Theme::update(cx, |kit_theme| {
+            kit_theme.accent = palette.selection;
+            kit_theme.accent_foreground = palette.primary_text;
+            kit_theme.primary = palette.accent;
+            kit_theme.primary_hover = palette.accent_hover;
+            kit_theme.primary_active = palette.accent_active;
+            kit_theme.primary_foreground = palette.accent_text;
+            kit_theme.button_primary = palette.accent;
+            kit_theme.button_primary_hover = palette.accent_hover;
+            kit_theme.button_primary_active = palette.accent_active;
+            kit_theme.button_primary_foreground = palette.accent_text;
+            kit_theme.ring = palette.accent;
+            kit_theme.selection = palette.selection;
+            kit_theme.link = palette.accent;
+            kit_theme.link_hover = palette.accent_hover;
+            kit_theme.link_active = palette.accent_active;
+            kit_theme.caret = palette.accent;
+            kit_theme.list_active = palette.selection;
+            kit_theme.list_active_border = palette.accent;
+            kit_theme.sidebar_primary = palette.accent;
+            kit_theme.sidebar_primary_foreground = palette.accent_text;
+            kit_theme.sidebar_accent = palette.selection;
+            kit_theme.sidebar_accent_foreground = palette.primary_text;
+            kit_theme.progress_bar = palette.accent;
+        });
     }
 
     fn update_settings(&self) {
         let settings = AppSettings {
             appearance: self.appearance_preference,
+            color_theme: self.color_theme,
             reduce_transparency: self.reduce_transparency,
         };
         write_app_settings(&settings);
@@ -289,6 +320,18 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.reduce_transparency = reduce_transparency;
+        self.apply_appearance(window, cx);
+        self.update_settings();
+        cx.notify();
+    }
+
+    fn set_color_theme(
+        &mut self,
+        color_theme: theme::ColorTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.color_theme = color_theme;
         self.apply_appearance(window, cx);
         self.update_settings();
         cx.notify();
@@ -2849,7 +2892,7 @@ impl Render for Workspace {
 }
 #[cfg(test)]
 mod tests {
-    use super::page_order_after_drop;
+    use super::{AppSettings, AppearancePreference, page_order_after_drop, theme};
 
     #[test]
     fn drops_a_group_before_the_target_in_original_order() {
@@ -2866,5 +2909,15 @@ mod tests {
         assert_eq!(page_order_after_drop(4, &[1, 1], 3), None);
         assert_eq!(page_order_after_drop(4, &[4], 1), None);
         assert_eq!(page_order_after_drop(4, &[0], 9), None);
+    }
+
+    #[test]
+    fn legacy_settings_default_to_the_green_color_theme() {
+        let settings: AppSettings =
+            serde_json::from_str(r#"{"appearance":"dark","reduce_transparency":true}"#).unwrap();
+
+        assert_eq!(settings.color_theme, theme::ColorTheme::Green);
+        assert_eq!(settings.appearance, AppearancePreference::Dark);
+        assert!(settings.reduce_transparency);
     }
 }

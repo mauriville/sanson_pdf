@@ -59,7 +59,7 @@ pub(super) fn render_page(
                         .w(px(width.max(40.0)))
                         .h(px(height.max(18.0)))
                         .border_1()
-                        .border_color(gpui_kit::hsla(212.0, 0.7, 0.45, 0.75))
+                        .border_color(theme::accent())
                         .bg(gpui_kit::hsla(0.0, 0.0, 1.0, 0.88))
                         .child(input)
                         .into_any_element(),
@@ -96,7 +96,7 @@ pub(super) fn render_page(
                         .w(px(width.max(16.0)))
                         .h(px(height.max(16.0)))
                         .border_1()
-                        .border_color(gpui_kit::hsla(212.0, 0.55, 0.4, 0.75))
+                        .border_color(theme::accent())
                         .bg(gpui_kit::hsla(0.0, 0.0, 1.0, 0.82))
                         .child(button)
                         .into_any_element(),
@@ -193,7 +193,7 @@ pub(super) fn render_page(
                     .w(px(width.max(64.0)))
                     .h(px(field_height + if active { menu_height } else { 0.0 }))
                     .border_1()
-                    .border_color(gpui_kit::hsla(212.0, 0.55, 0.4, 0.75))
+                    .border_color(theme::accent())
                     .bg(gpui_kit::hsla(0.0, 0.0, 1.0, 0.9))
                     .child(
                         div()

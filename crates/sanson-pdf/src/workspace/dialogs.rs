@@ -474,6 +474,40 @@ fn render_settings_dialog(workspace: &Workspace, cx: &mut Context<Workspace>) ->
                     AppearancePreference::Dark,
                 )),
         )
+        .child(Label::new("Color theme").text_color(theme::primary_text()))
+        .child(
+            theme::ColorTheme::ALL
+                .into_iter()
+                .fold(h_flex().gap_2(), |choices, color_theme| {
+                    let label = color_theme.label();
+                    let selected = workspace.color_theme == color_theme;
+                    choices.child(
+                        Button::new(format!("color-theme-{}", color_theme.key()))
+                            .ghost()
+                            .accessibility_label(format!("{label} color theme"))
+                            .tooltip(label)
+                            .h(px(36.0))
+                            .w(px(36.0))
+                            .px_2()
+                            .rounded(px(18.0))
+                            .border_2()
+                            .border_color(if selected {
+                                theme::accent()
+                            } else {
+                                theme::glass_border()
+                            })
+                            .child(
+                                div()
+                                    .size(px(16.0))
+                                    .rounded(px(8.0))
+                                    .bg(theme::color_theme_swatch(color_theme)),
+                            )
+                            .on_click(cx.listener(move |workspace, _, window, cx| {
+                                workspace.set_color_theme(color_theme, window, cx);
+                            })),
+                    )
+                }),
+        )
         .child(
             if workspace.reduce_transparency {
                 ui::primary_button("reduce-transparency", "✓ Reduce transparency")
