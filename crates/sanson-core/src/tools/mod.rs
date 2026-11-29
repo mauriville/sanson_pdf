@@ -2,13 +2,17 @@
 
 mod images;
 mod layout;
+mod repair;
 mod security;
 mod split;
+mod text;
 
 pub use images::{ImageFormat, ImagesToPdfOptions, PageFit, images_to_pdf, pdf_to_images};
 pub use layout::{
     CropMargins, PageNumberOptions, PageNumberPosition, WatermarkOptions, add_page_numbers,
     add_text_watermark, crop_pdf,
 };
+pub use repair::{RepairMethod, RepairReport, repair_pdf};
 pub use security::{ProtectOptions, ProtectPermissions, protect_pdf, unlock_pdf};
 pub use split::{SplitMode, split_pdf};
+pub use text::{TextFormat, extract_text};

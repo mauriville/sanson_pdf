@@ -10,9 +10,9 @@ use sanson_core::{
     Engine, FieldValue, FormFieldKind, PdfError, parse_page_range,
     tools::{
         CropMargins, ImageFormat as PdfImageFormat, ImagesToPdfOptions, PageFit, PageNumberOptions,
-        PageNumberPosition, ProtectOptions, ProtectPermissions, SplitMode, WatermarkOptions,
-        add_page_numbers, add_text_watermark, crop_pdf, images_to_pdf, pdf_to_images, protect_pdf,
-        split_pdf, unlock_pdf,
+        PageNumberPosition, ProtectOptions, ProtectPermissions, RepairMethod, SplitMode,
+        TextFormat, WatermarkOptions, add_page_numbers, add_text_watermark, crop_pdf, extract_text,
+        images_to_pdf, pdf_to_images, protect_pdf, repair_pdf, split_pdf, unlock_pdf,
     },
 };
 
@@ -799,6 +799,41 @@ fn layout_tools_number_watermark_and_crop_rotated_pages() {
         block_on(engine.render_page(meta.id, 1, 0.5)).expect("rotated crop should render");
     assert_eq!((rotated_bitmap.width, rotated_bitmap.height), (355, 266));
     block_on(engine.close(meta.id)).expect("cropped PDF should close");
+}
+
+#[test]
+fn repair_and_text_extraction_use_the_pdfium_worker() {
+    let _pdfium_guard = lock_pdfium();
+    let directory = tempfile::tempdir().expect("temporary test directory should be created");
+    let source_path = directory.path().join("text-source.pdf");
+    let repaired_path = directory.path().join("repaired.pdf");
+    write_test_pdf(&source_path, &[(612, 792); 2]);
+    let engine = test_engine();
+
+    let plain = block_on(extract_text(&engine, &source_path, TextFormat::Plain, None))
+        .expect("plain text should be extracted");
+    assert!(plain.contains("Fixture page 1"));
+    assert!(plain.contains("Fixture page 2"));
+    assert!(plain.contains('\u{000c}'));
+
+    let markdown = block_on(extract_text(
+        &engine,
+        &source_path,
+        TextFormat::Markdown,
+        None,
+    ))
+    .expect("Markdown text should be extracted");
+    assert!(markdown.contains("Fixture page 1"));
+    assert!(markdown.contains("\n\n---\n\n"));
+
+    let report = block_on(repair_pdf(&engine, &source_path, &repaired_path, None))
+        .expect("valid PDF should be resaved by PDFium");
+    assert_eq!(report.page_count, 2);
+    assert_eq!(report.method, RepairMethod::Pdfium);
+    let repaired = block_on(engine.open(repaired_path, None))
+        .expect("repaired PDF should open through PDFium");
+    assert_eq!(repaired.page_count, 2);
+    block_on(engine.close(repaired.id)).expect("repaired PDF should close");
 }
 
 fn write_test_pdf(path: &std::path::Path, page_sizes: &[(u32, u32)]) {

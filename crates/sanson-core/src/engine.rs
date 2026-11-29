@@ -44,6 +44,13 @@ pub struct Bitmap {
     pub pixels: Vec<u8>,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct ExtractedTextLine {
+    pub text: String,
+    pub font_size: f32,
+    pub baseline_y: f32,
+}
+
 #[derive(Clone)]
 pub struct Engine {
     tx: Sender<Command>,
@@ -346,6 +353,17 @@ impl Engine {
         let (reply, response) = oneshot::channel();
         self.tx
             .send(Command::FlattenForms { doc, reply })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        response.await.map_err(|_| PdfError::WorkerStopped)?
+    }
+
+    pub(crate) async fn extract_text_lines(
+        &self,
+        doc: DocId,
+    ) -> Result<Vec<Vec<ExtractedTextLine>>, PdfError> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::ExtractText { doc, reply })
             .map_err(|_| PdfError::WorkerStopped)?;
         response.await.map_err(|_| PdfError::WorkerStopped)?
     }

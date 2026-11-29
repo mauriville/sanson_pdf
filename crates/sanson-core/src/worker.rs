@@ -16,7 +16,7 @@ use pdfium_render::prelude::{
 
 use crate::{
     Bitmap, DocId, DocMeta, FieldId, FieldValue, FormField, PageSize, PdfError, RenderTicket,
-    forms, geometry::UiRect, loader::bind_pdfium, signature,
+    engine::ExtractedTextLine, forms, geometry::UiRect, loader::bind_pdfium, signature,
 };
 
 pub(super) enum Command {
@@ -89,6 +89,10 @@ pub(super) enum Command {
     FlattenForms {
         doc: DocId,
         reply: oneshot::Sender<Result<DocMeta, PdfError>>,
+    },
+    ExtractText {
+        doc: DocId,
+        reply: oneshot::Sender<Result<Vec<Vec<ExtractedTextLine>>, PdfError>>,
     },
     PlaceImage {
         doc: DocId,
@@ -301,6 +305,13 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                     });
                 let _ = reply.send(result);
             }
+            Command::ExtractText { doc, reply } => {
+                let result = documents
+                    .get(&doc)
+                    .ok_or(PdfError::UnknownDocument(doc))
+                    .and_then(extract_text_lines);
+                let _ = reply.send(result);
+            }
             Command::PlaceImage {
                 doc,
                 page,
@@ -318,6 +329,119 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                 let _ = reply.send(result);
             }
         }
+    }
+}
+
+fn extract_text_lines(document: &PdfDocument<'_>) -> Result<Vec<Vec<ExtractedTextLine>>, PdfError> {
+    let mut pages = Vec::with_capacity(document.pages().len().max(0) as usize);
+    for index in document.pages().as_range() {
+        let page = document
+            .pages()
+            .get(index)
+            .map_err(|error| PdfError::Pdfium(error.to_string()))?;
+        let text = page
+            .text()
+            .map_err(|error| PdfError::Pdfium(error.to_string()))?;
+        let characters = text.chars();
+        let mut glyphs = Vec::with_capacity(characters.len());
+        for character in characters.iter() {
+            let Some(value) = character.unicode_char() else {
+                continue;
+            };
+            if value == '\0' || value == '\r' || value == '\n' {
+                continue;
+            }
+            let bounds = character
+                .tight_bounds()
+                .or_else(|_| character.loose_bounds())
+                .ok();
+            let (x, y) = match bounds {
+                Some(bounds) => (bounds.left().value, bounds.bottom().value),
+                None => match character.origin() {
+                    Ok((x, y)) => (x.value, y.value),
+                    Err(_) => continue,
+                },
+            };
+            if !x.is_finite() || !y.is_finite() {
+                continue;
+            }
+            let size = character.scaled_font_size().value;
+            glyphs.push((
+                value,
+                x,
+                y,
+                if size.is_finite() && size > 0.0 {
+                    size
+                } else {
+                    0.0
+                },
+            ));
+        }
+        glyphs.sort_by(|left, right| {
+            right
+                .2
+                .total_cmp(&left.2)
+                .then_with(|| left.1.total_cmp(&right.1))
+        });
+
+        let mut lines: Vec<ExtractedTextLine> = Vec::new();
+        let mut line_glyphs: Vec<(char, f32, f32)> = Vec::new();
+        let mut line_y = 0.0;
+        for (value, x, y, size) in glyphs {
+            let tolerance = (size * 0.45).max(1.5);
+            let same_line = !line_glyphs.is_empty() && (line_y - y).abs() <= tolerance;
+            if !same_line && !line_glyphs.is_empty() {
+                finish_text_line(&mut lines, &mut line_glyphs, line_y);
+            }
+            if line_glyphs.is_empty() {
+                line_y = y;
+            } else {
+                let count = line_glyphs.len() as f32;
+                line_y = (line_y * count + y) / (count + 1.0);
+            }
+            line_glyphs.push((value, x, size));
+        }
+        if !line_glyphs.is_empty() {
+            finish_text_line(&mut lines, &mut line_glyphs, line_y);
+        }
+        if lines.is_empty() {
+            for fallback_line in text
+                .all()
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+            {
+                lines.push(ExtractedTextLine {
+                    text: fallback_line.to_owned(),
+                    font_size: 0.0,
+                    baseline_y: 0.0,
+                });
+            }
+        }
+        pages.push(lines);
+    }
+    Ok(pages)
+}
+
+fn finish_text_line(
+    lines: &mut Vec<ExtractedTextLine>,
+    glyphs: &mut Vec<(char, f32, f32)>,
+    baseline_y: f32,
+) {
+    glyphs.sort_by(|left, right| left.1.total_cmp(&right.1));
+    let count = glyphs.len() as f32;
+    let font_size = glyphs.iter().map(|(_, _, size)| *size).sum::<f32>() / count;
+    let text: String = glyphs
+        .drain(..)
+        .map(|(character, _, _)| character)
+        .collect();
+    let text = text.trim().to_owned();
+    if !text.is_empty() {
+        lines.push(ExtractedTextLine {
+            text,
+            font_size,
+            baseline_y,
+        });
     }
 }
 
