@@ -3,9 +3,12 @@ use super::*;
 pub(super) fn thumbnail_row(
     workspace: &mut Workspace,
     page: usize,
+    request_thumbnail: bool,
     cx: &mut Context<Workspace>,
 ) -> gpui_kit::AnyElement {
-    workspace.request_thumbnail(page as u32, cx);
+    if request_thumbnail {
+        workspace.request_thumbnail(page as u32, cx);
+    }
     let selected = workspace.selected_pages.contains(&(page as u32));
     let drag_pages = if selected {
         workspace.selected_page_indices()
@@ -161,18 +164,28 @@ pub(super) fn render(workspace: &mut Workspace, cx: &mut Context<Workspace>) -> 
             .map(|_| size(px(theme::SIDEBAR_WIDTH - 24.0), px(THUMBNAIL_ROW_HEIGHT)))
             .collect(),
     );
+    let measure_page = if workspace.thumbnail_scroll.top_item() == 0 {
+        count - 1
+    } else {
+        0
+    };
     let list = v_virtual_list(
         cx.entity(),
         "page-thumbnails",
         row_sizes,
-        |workspace, range, _, cx| {
-            workspace.visible_thumbnails = range.clone();
-            workspace.cancel_offscreen_thumbnail_requests();
+        move |workspace, range, _, cx| {
+            let is_measurement_pass =
+                count > 1 && range.start == measure_page && range.end == measure_page + 1;
+            if !is_measurement_pass {
+                workspace.visible_thumbnails = range.clone();
+                workspace.cancel_offscreen_thumbnail_requests();
+            }
             range
-                .map(|page| thumbnail_row(workspace, page, cx))
+                .map(|page| thumbnail_row(workspace, page, !is_measurement_pass, cx))
                 .collect()
         },
     )
+    .with_item_to_measure_index(measure_page)
     .track_scroll(&workspace.thumbnail_scroll)
     .size_full();
     sidebar.child(div().flex_1().min_h_0().child(list))

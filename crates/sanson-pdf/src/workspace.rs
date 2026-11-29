@@ -26,10 +26,7 @@ use gpui_kit::{
     },
     div, img, px, size,
 };
-use image::{
-    Frame, ImageBuffer, Rgba,
-    imageops::{self, FilterType},
-};
+use image::{Frame, ImageBuffer, Rgba};
 use sanson_core::{
     Bitmap, DocId, DocMeta, Engine, FieldId, FieldValue, FormField, FormFieldKind, PdfError,
     RenderTicket, geometry::UiRect,
@@ -1148,7 +1145,7 @@ impl Workspace {
             let result = engine.render_page_with_ticket(ticket, scale).await;
             let result = match result {
                 Ok(Some(bitmap)) => match cx
-                    .background_spawn(async move { make_render_images(bitmap) })
+                    .background_spawn(async move { make_render_image(bitmap) })
                     .await
                 {
                     Ok(image) => Ok(image),
@@ -1178,13 +1175,17 @@ impl Workspace {
                 }
                 workspace.pending_pages.remove(&page);
                 match result {
-                    Ok((image, frosted_image)) if workspace.current_doc == Some(doc) => {
+                    Ok(image) if workspace.current_doc == Some(doc) => {
+                        let frosted_image = workspace
+                            .thumbnail_images
+                            .get(&page)
+                            .map(|cached| cached.image.clone());
                         workspace.next_image_use = workspace.next_image_use.wrapping_add(1);
                         if let Some(previous) = workspace.page_images.insert(
                             page,
                             CachedImage {
                                 image,
-                                frosted_image: Some(frosted_image),
+                                frosted_image,
                                 scale_bucket,
                                 last_used: workspace.next_image_use,
                             },
@@ -1256,6 +1257,7 @@ impl Workspace {
                     match result {
                         Ok(Some(image)) => {
                             workspace.next_image_use = workspace.next_image_use.wrapping_add(1);
+                            let frosted_image = image.clone();
                             workspace.thumbnail_images.insert(
                                 page,
                                 CachedImage {
@@ -1265,6 +1267,9 @@ impl Workspace {
                                     last_used: workspace.next_image_use,
                                 },
                             );
+                            if let Some(cached) = workspace.page_images.get_mut(&page) {
+                                cached.frosted_image = Some(frosted_image);
+                            }
                             workspace.evict_thumbnail_images();
                         }
                         Ok(None) => {}
@@ -1334,10 +1339,40 @@ impl Workspace {
     }
 
     fn retire_cached_image(&mut self, cached: CachedImage) {
-        self.retired_images.push(cached.image);
-        if let Some(frosted_image) = cached.frosted_image {
-            self.retired_images.push(frosted_image);
+        let CachedImage {
+            image,
+            frosted_image,
+            ..
+        } = cached;
+        self.retire_image_if_unused(image);
+        if let Some(frosted_image) = frosted_image {
+            self.retire_image_if_unused(frosted_image);
         }
+    }
+
+    fn retire_image_if_unused(&mut self, image: Arc<RenderImage>) {
+        if self.image_is_cached(&image)
+            || self
+                .retired_images
+                .iter()
+                .any(|retired| Arc::ptr_eq(retired, &image))
+        {
+            return;
+        }
+        self.retired_images.push(image);
+    }
+
+    fn image_is_cached(&self, image: &Arc<RenderImage>) -> bool {
+        self.page_images
+            .values()
+            .chain(self.thumbnail_images.values())
+            .any(|cached| {
+                Arc::ptr_eq(&cached.image, image)
+                    || cached
+                        .frosted_image
+                        .as_ref()
+                        .is_some_and(|frosted| Arc::ptr_eq(frosted, image))
+            })
     }
 
     fn evict_thumbnail_images(&mut self) {
@@ -1362,14 +1397,11 @@ impl Workspace {
             ticket.cancel();
         }
         self.failed_thumbnails.clear();
-        for (_, cached) in self.page_images.drain() {
-            self.retired_images.push(cached.image);
-            if let Some(frosted_image) = cached.frosted_image {
-                self.retired_images.push(frosted_image);
-            }
-        }
-        for (_, cached) in self.thumbnail_images.drain() {
-            self.retired_images.push(cached.image);
+        let mut cached_images: Vec<_> =
+            self.page_images.drain().map(|(_, cached)| cached).collect();
+        cached_images.extend(self.thumbnail_images.drain().map(|(_, cached)| cached));
+        for cached in cached_images {
+            self.retire_cached_image(cached);
         }
         self.page_origins.clear();
         self.failed_pages.clear();
@@ -2251,19 +2283,6 @@ fn make_render_image(bitmap: Bitmap) -> Result<Arc<RenderImage>, String> {
     let image = ImageBuffer::<Rgba<u8>, _>::from_raw(bitmap.width, bitmap.height, bitmap.pixels)
         .ok_or_else(|| "PDFium returned an invalid page bitmap.".to_owned())?;
     Ok(Arc::new(RenderImage::new(vec![Frame::new(image)])))
-}
-
-fn make_render_images(bitmap: Bitmap) -> Result<(Arc<RenderImage>, Arc<RenderImage>), String> {
-    let image = ImageBuffer::<Rgba<u8>, _>::from_raw(bitmap.width, bitmap.height, bitmap.pixels)
-        .ok_or_else(|| "PDFium returned an invalid page bitmap.".to_owned())?;
-    let width = (image.width() / 6).max(1);
-    let height = (image.height() / 6).max(1);
-    let downscaled = imageops::resize(&image, width, height, FilterType::Triangle);
-    let blurred = imageops::blur(&downscaled, 1.5);
-    Ok((
-        Arc::new(RenderImage::new(vec![Frame::new(image)])),
-        Arc::new(RenderImage::new(vec![Frame::new(blurred)])),
-    ))
 }
 
 fn make_signature_checkerboard() -> Arc<RenderImage> {

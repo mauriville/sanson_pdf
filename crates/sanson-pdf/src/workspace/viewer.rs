@@ -48,23 +48,34 @@ pub(super) fn render(
             .collect(),
     );
     let view = cx.entity();
+    let measure_page = if workspace.page_scroll.top_item() == 0 {
+        page_sizes.len().saturating_sub(1)
+    } else {
+        0
+    };
     let list = v_virtual_list(
         view,
         "pdf-pages",
         item_sizes,
         move |workspace, range, window, cx| {
-            workspace.visible_pages = range.clone();
-            workspace.cancel_offscreen_page_requests(&range);
-            workspace.cancel_offscreen_thumbnail_requests();
-            let render_range =
-                range.start.saturating_sub(1)..range.end.saturating_add(1).min(display_sizes.len());
-            for page in render_range.clone() {
-                let (width_pt, height_pt) = page_sizes[page];
-                let scale = bounded_render_scale(width_pt, height_pt, zoom, scale_factor);
-                let scale_bucket = (scale * 100.0).round().max(1.0) as u32;
-                workspace.request_page_render(page as u32, scale_bucket, cx);
-                if !workspace.thumbnail_images.contains_key(&(page as u32)) {
-                    workspace.request_thumbnail(page as u32, cx);
+            let is_measurement_pass = page_sizes.len() > 1
+                && range.start == measure_page
+                && range.end == measure_page + 1;
+            if !is_measurement_pass {
+                workspace.visible_pages = range.clone();
+                workspace.cancel_offscreen_page_requests(&range);
+                workspace.cancel_offscreen_thumbnail_requests();
+
+                let render_range = range.start.saturating_sub(1)
+                    ..range.end.saturating_add(1).min(display_sizes.len());
+                for page in render_range {
+                    let (width_pt, height_pt) = page_sizes[page];
+                    let scale = bounded_render_scale(width_pt, height_pt, zoom, scale_factor);
+                    let scale_bucket = (scale * 100.0).round().max(1.0) as u32;
+                    workspace.request_page_render(page as u32, scale_bucket, cx);
+                    if !workspace.thumbnail_images.contains_key(&(page as u32)) {
+                        workspace.request_thumbnail(page as u32, cx);
+                    }
                 }
             }
             range
@@ -89,6 +100,7 @@ pub(super) fn render(
                 .collect()
         },
     )
+    .with_item_to_measure_index(measure_page)
     .track_scroll(&workspace.page_scroll)
     .size_full();
     div()

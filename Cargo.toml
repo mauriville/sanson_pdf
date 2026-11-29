@@ -10,3 +10,6 @@ license = "MIT"
 
 [profile.dev]
 debug = "limited"
+
+[profile.dev.package."*"]
+opt-level = 2
