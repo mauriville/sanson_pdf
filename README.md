@@ -64,6 +64,19 @@ outside the viewport. The left sidebar provides page thumbnails and recently ope
 - `test-files/multipage-220.pdf` is a small synthetic long-document fixture used by the
   core smoke test.
 
+## Page operations (M2)
+
+- Select one page, Ctrl/⌘-click to toggle pages, or Shift-click to select a range.
+- Rotate or delete the current selection. Drag a thumbnail (or selected group) onto another
+  thumbnail to move pages.
+- Extract a one-based page range such as `1-3, 5`; merge another PDF at the start, end, or
+  after the current page.
+- Save and Save As are available from the toolbar. Ctrl/⌘+S saves; Ctrl/⌘+Shift+S opens
+  Save As. Unsaved page edits prompt before opening another PDF or closing the window.
+
+Opened PDFs are backed by in-memory bytes so the app can atomically replace the source file
+on Windows. This uses additional memory approximately equal to the PDF file size.
+
 ## Glass screenshots
 
 Windows 11 M0 capture:

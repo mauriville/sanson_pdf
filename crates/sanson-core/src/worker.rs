@@ -1,4 +1,11 @@
-use std::{collections::HashMap, path::PathBuf, sync::mpsc, thread};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::Write as _,
+    path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
+};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use futures::channel::oneshot;
@@ -32,6 +39,39 @@ pub(super) enum Command {
     Close {
         doc: DocId,
         reply: oneshot::Sender<()>,
+    },
+    DeletePages {
+        doc: DocId,
+        pages: Vec<u32>,
+        reply: oneshot::Sender<Result<DocMeta, PdfError>>,
+    },
+    RotatePages {
+        doc: DocId,
+        pages: Vec<u32>,
+        degrees: i32,
+        reply: oneshot::Sender<Result<DocMeta, PdfError>>,
+    },
+    ReorderPages {
+        doc: DocId,
+        new_order: Vec<u32>,
+        reply: oneshot::Sender<Result<DocMeta, PdfError>>,
+    },
+    ExtractPages {
+        doc: DocId,
+        pages: Vec<u32>,
+        out: PathBuf,
+        reply: oneshot::Sender<Result<(), PdfError>>,
+    },
+    MergeFrom {
+        doc: DocId,
+        other: PathBuf,
+        insert_at: u32,
+        reply: oneshot::Sender<Result<DocMeta, PdfError>>,
+    },
+    Save {
+        doc: DocId,
+        path: PathBuf,
+        reply: oneshot::Sender<Result<(), PdfError>>,
     },
 }
 
@@ -117,6 +157,49 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                 documents.remove(&doc);
                 let _ = reply.send(());
             }
+            Command::DeletePages { doc, pages, reply } => {
+                let result = delete_pages(&mut documents, doc, pages);
+                let _ = reply.send(result);
+            }
+            Command::RotatePages {
+                doc,
+                pages,
+                degrees,
+                reply,
+            } => {
+                let result = rotate_pages(&mut documents, doc, pages, degrees);
+                let _ = reply.send(result);
+            }
+            Command::ReorderPages {
+                doc,
+                new_order,
+                reply,
+            } => {
+                let result = reorder_pages(pdfium, &mut documents, doc, new_order);
+                let _ = reply.send(result);
+            }
+            Command::ExtractPages {
+                doc,
+                pages,
+                out,
+                reply,
+            } => {
+                let result = extract_pages(pdfium, &documents, doc, pages, out);
+                let _ = reply.send(result);
+            }
+            Command::MergeFrom {
+                doc,
+                other,
+                insert_at,
+                reply,
+            } => {
+                let result = merge_from(pdfium, &mut documents, doc, other, insert_at);
+                let _ = reply.send(result);
+            }
+            Command::Save { doc, path, reply } => {
+                let result = save_document(&documents, doc, &path);
+                let _ = reply.send(result);
+            }
         }
     }
 }
@@ -128,10 +211,20 @@ fn open_document<'a>(
     path: PathBuf,
     password: Option<String>,
 ) -> Result<DocMeta, PdfError> {
+    let bytes = fs::read(&path).map_err(|error| PdfError::Io(error.to_string()))?;
     let document = pdfium
-        .load_pdf_from_file(&path, password.as_deref())
+        .load_pdf_from_byte_vec(bytes, password.as_deref())
         .map_err(map_open_error)?;
 
+    let id = *next_doc_id;
+    *next_doc_id = next_doc_id.saturating_add(1);
+    let meta = document_meta(id, &document, false)?;
+    documents.insert(id, document);
+
+    Ok(meta)
+}
+
+fn document_meta(id: DocId, document: &PdfDocument<'_>, dirty: bool) -> Result<DocMeta, PdfError> {
     let page_count = u32::try_from(document.pages().len())
         .map_err(|_| PdfError::Pdfium("page count exceeds the supported range".to_owned()))?;
     let page_sizes = document
@@ -142,37 +235,238 @@ fn open_document<'a>(
                 .pages()
                 .get(index)
                 .map_err(|error| PdfError::Pdfium(error.to_string()))?;
-            let mut width_pt = page.width().value;
-            let mut height_pt = page.height().value;
-            if matches!(
-                page.rotation()
-                    .map_err(|error| PdfError::Pdfium(error.to_string()))?,
-                PdfPageRenderRotation::Degrees90 | PdfPageRenderRotation::Degrees270
-            ) {
-                std::mem::swap(&mut width_pt, &mut height_pt);
-            }
+            let width_pt = page.width().value;
+            let height_pt = page.height().value;
             Ok(PageSize {
                 width_pt,
                 height_pt,
             })
         })
         .collect::<Result<Vec<_>, PdfError>>()?;
-
-    let id = *next_doc_id;
-    *next_doc_id = next_doc_id.saturating_add(1);
     let encrypted = !matches!(
         document.permissions().security_handler_revision(),
         Ok(PdfSecurityHandlerRevision::Unprotected)
     );
-    documents.insert(id, document);
 
     Ok(DocMeta {
         id,
         page_count,
         page_sizes,
-        dirty: false,
+        dirty,
         encrypted,
     })
+}
+
+fn validate_page_selection(pages: &[u32], page_count: u32) -> Result<Vec<i32>, PdfError> {
+    if pages.is_empty() {
+        return Err(PdfError::EmptyPageSelection);
+    }
+    let mut seen = HashSet::with_capacity(pages.len());
+    pages
+        .iter()
+        .map(|&page| {
+            if page >= page_count {
+                return Err(PdfError::PageOutOfBounds { page, page_count });
+            }
+            if !seen.insert(page) {
+                return Err(PdfError::DuplicatePage { page: page + 1 });
+            }
+            i32::try_from(page).map_err(|_| PdfError::PageOutOfBounds { page, page_count })
+        })
+        .collect()
+}
+
+fn delete_pages(
+    documents: &mut HashMap<DocId, PdfDocument<'_>>,
+    doc: DocId,
+    pages: Vec<u32>,
+) -> Result<DocMeta, PdfError> {
+    let document = documents
+        .get_mut(&doc)
+        .ok_or(PdfError::UnknownDocument(doc))?;
+    let page_count = u32::try_from(document.pages().len())
+        .map_err(|_| PdfError::Pdfium("page count exceeds the supported range".to_owned()))?;
+    let mut indices = validate_page_selection(&pages, page_count)?;
+    if indices.len() == page_count as usize {
+        return Err(PdfError::CannotDeleteAllPages);
+    }
+    indices.sort_unstable_by(|left, right| right.cmp(left));
+    for index in indices {
+        document
+            .pages_mut()
+            .get(index)
+            .map_err(|error| PdfError::Pdfium(error.to_string()))?
+            .delete()
+            .map_err(|error| PdfError::Pdfium(error.to_string()))?;
+    }
+    document_meta(doc, document, true)
+}
+
+fn rotate_pages(
+    documents: &mut HashMap<DocId, PdfDocument<'_>>,
+    doc: DocId,
+    pages: Vec<u32>,
+    degrees: i32,
+) -> Result<DocMeta, PdfError> {
+    if degrees == 0 || degrees % 90 != 0 {
+        return Err(PdfError::InvalidRotation);
+    }
+    let document = documents
+        .get_mut(&doc)
+        .ok_or(PdfError::UnknownDocument(doc))?;
+    let page_count = u32::try_from(document.pages().len())
+        .map_err(|_| PdfError::Pdfium("page count exceeds the supported range".to_owned()))?;
+    let indices = validate_page_selection(&pages, page_count)?;
+    for index in indices {
+        let mut page = document
+            .pages_mut()
+            .get(index)
+            .map_err(|error| PdfError::Pdfium(error.to_string()))?;
+        let rotation = (page
+            .rotation()
+            .map_err(|error| PdfError::Pdfium(error.to_string()))?
+            .as_degrees() as i32
+            + degrees)
+            .rem_euclid(360);
+        let rotation = match rotation {
+            0 => PdfPageRenderRotation::None,
+            90 => PdfPageRenderRotation::Degrees90,
+            180 => PdfPageRenderRotation::Degrees180,
+            270 => PdfPageRenderRotation::Degrees270,
+            _ => return Err(PdfError::InvalidRotation),
+        };
+        page.set_rotation(rotation);
+    }
+    document_meta(doc, document, true)
+}
+
+fn reorder_pages<'a>(
+    pdfium: &'a Pdfium,
+    documents: &mut HashMap<DocId, PdfDocument<'a>>,
+    doc: DocId,
+    new_order: Vec<u32>,
+) -> Result<DocMeta, PdfError> {
+    let source = documents.get(&doc).ok_or(PdfError::UnknownDocument(doc))?;
+    let page_count = u32::try_from(source.pages().len())
+        .map_err(|_| PdfError::Pdfium("page count exceeds the supported range".to_owned()))?;
+    let indices = validate_page_selection(&new_order, page_count)?;
+    if indices.len() != page_count as usize {
+        return Err(PdfError::InvalidPageOrder);
+    }
+
+    let mut replacement = pdfium
+        .create_new_pdf()
+        .map_err(|error| PdfError::Pdfium(error.to_string()))?;
+    for (destination, source_index) in indices.into_iter().enumerate() {
+        let destination = i32::try_from(destination).map_err(|_| PdfError::InvalidPageOrder)?;
+        replacement
+            .pages_mut()
+            .copy_page_from_document(source, source_index, destination)
+            .map_err(|error| PdfError::Pdfium(error.to_string()))?;
+    }
+    let meta = document_meta(doc, &replacement, true)?;
+    documents.insert(doc, replacement);
+    Ok(meta)
+}
+
+fn extract_pages(
+    pdfium: &Pdfium,
+    documents: &HashMap<DocId, PdfDocument<'_>>,
+    doc: DocId,
+    pages: Vec<u32>,
+    out: PathBuf,
+) -> Result<(), PdfError> {
+    let source = documents.get(&doc).ok_or(PdfError::UnknownDocument(doc))?;
+    let page_count = u32::try_from(source.pages().len())
+        .map_err(|_| PdfError::Pdfium("page count exceeds the supported range".to_owned()))?;
+    let indices = validate_page_selection(&pages, page_count)?;
+    let mut extracted = pdfium
+        .create_new_pdf()
+        .map_err(|error| PdfError::Pdfium(error.to_string()))?;
+    for (destination, source_index) in indices.into_iter().enumerate() {
+        let destination = i32::try_from(destination).map_err(|_| PdfError::InvalidPageOrder)?;
+        extracted
+            .pages_mut()
+            .copy_page_from_document(source, source_index, destination)
+            .map_err(|error| PdfError::Pdfium(error.to_string()))?;
+    }
+    save_bytes_atomically(&out, &extracted.save_to_bytes().map_err(map_pdfium_error)?)
+}
+
+fn merge_from(
+    pdfium: &Pdfium,
+    documents: &mut HashMap<DocId, PdfDocument<'_>>,
+    doc: DocId,
+    other: PathBuf,
+    insert_at: u32,
+) -> Result<DocMeta, PdfError> {
+    let other_bytes = fs::read(other).map_err(|error| PdfError::Io(error.to_string()))?;
+    let other_document = pdfium
+        .load_pdf_from_byte_vec(other_bytes, None)
+        .map_err(map_open_error)?;
+    let other_page_count = other_document.pages().len();
+    if other_page_count <= 0 {
+        return Err(PdfError::EmptyPageSelection);
+    }
+
+    let destination = documents
+        .get_mut(&doc)
+        .ok_or(PdfError::UnknownDocument(doc))?;
+    let page_count = u32::try_from(destination.pages().len())
+        .map_err(|_| PdfError::Pdfium("page count exceeds the supported range".to_owned()))?;
+    if insert_at > page_count {
+        return Err(PdfError::InvalidInsertIndex {
+            index: insert_at,
+            page_count,
+        });
+    }
+    let destination_index = i32::try_from(insert_at).map_err(|_| PdfError::InvalidInsertIndex {
+        index: insert_at,
+        page_count,
+    })?;
+    destination
+        .pages_mut()
+        .copy_page_range_from_document(
+            &other_document,
+            0..=(other_page_count - 1),
+            destination_index,
+        )
+        .map_err(map_pdfium_error)?;
+    document_meta(doc, destination, true)
+}
+
+fn save_document(
+    documents: &HashMap<DocId, PdfDocument<'_>>,
+    doc: DocId,
+    path: &Path,
+) -> Result<(), PdfError> {
+    let document = documents.get(&doc).ok_or(PdfError::UnknownDocument(doc))?;
+    let bytes = document.save_to_bytes().map_err(map_pdfium_error)?;
+    save_bytes_atomically(path, &bytes)
+}
+
+fn save_bytes_atomically(path: &Path, bytes: &[u8]) -> Result<(), PdfError> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(parent).map_err(|error| PdfError::Io(error.to_string()))?;
+    temporary
+        .write_all(bytes)
+        .map_err(|error| PdfError::Io(error.to_string()))?;
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|error| PdfError::Io(error.to_string()))?;
+    temporary
+        .persist(path)
+        .map_err(|error| PdfError::Io(error.error.to_string()))?;
+    Ok(())
+}
+
+fn map_pdfium_error(error: PdfiumError) -> PdfError {
+    PdfError::Pdfium(error.to_string())
 }
 
 fn render_page(

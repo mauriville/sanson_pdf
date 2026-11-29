@@ -22,4 +22,20 @@ pub enum PdfError {
     InvalidThumbnailSize,
     #[error("the render request was cancelled")]
     RenderCancelled,
+    #[error("page selection is empty")]
+    EmptyPageSelection,
+    #[error("page {page} appears more than once in the selection")]
+    DuplicatePage { page: u32 },
+    #[error("cannot delete every page from a document")]
+    CannotDeleteAllPages,
+    #[error("page order must contain every page exactly once")]
+    InvalidPageOrder,
+    #[error("rotation must be a non-zero multiple of 90 degrees")]
+    InvalidRotation,
+    #[error("page insertion index {index} is outside the document ({page_count} pages)")]
+    InvalidInsertIndex { index: u32, page_count: u32 },
+    #[error("invalid page range: {0}")]
+    InvalidPageRange(String),
+    #[error("file operation failed: {0}")]
+    Io(String),
 }

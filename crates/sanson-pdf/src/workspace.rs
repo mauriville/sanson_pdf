@@ -1,6 +1,7 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs,
+    future::Future,
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -8,15 +9,16 @@ use std::{
 
 use directories::ProjectDirs;
 use gpui_kit::{
-    AppContext as _, Context, DispatchPhase, Div, FocusHandle, InteractiveElement as _,
+    AppContext as _, ClickEvent, Context, DispatchPhase, Div, FocusHandle, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Render, RenderImage, ScrollDelta, ScrollStrategy,
     StatefulInteractiveElement as _, Styled as _, Window, canvas,
     component::{
-        TitleBar, VirtualListScrollHandle,
+        TitleBar, VirtualListScrollHandle, WindowExt,
         button::{Button, ButtonVariants},
         h_flex,
         input::{Input, InputState},
         label::Label,
+        notification::Notification,
         v_flex, v_virtual_list,
     },
     div, img, px, size,
@@ -25,7 +27,12 @@ use image::{Frame, ImageBuffer, Rgba};
 use sanson_core::{Bitmap, DocId, DocMeta, Engine, PdfError, RenderTicket};
 use serde::{Deserialize, Serialize};
 
+mod dialogs;
+mod sidebar;
+mod viewer;
+
 use crate::theme;
+use dialogs::{MergePlacement, PendingAction, WorkspaceDialog};
 
 const PAGE_GAP: f32 = 28.0;
 const THUMBNAIL_ROW_HEIGHT: f32 = 184.0;
@@ -43,12 +50,17 @@ struct CachedImage {
     last_used: u64,
 }
 
+struct DragPreview {
+    label: String,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct RecentFiles(Vec<PathBuf>);
 
 pub struct Workspace {
     engine: Option<Engine>,
     current_doc: Option<DocId>,
+    current_path: Option<PathBuf>,
     document: Option<DocMeta>,
     page_images: HashMap<u32, CachedImage>,
     thumbnail_images: HashMap<u32, CachedImage>,
@@ -58,6 +70,8 @@ pub struct Workspace {
     failed_pages: HashMap<(u32, u32), String>,
     retired_images: Vec<Arc<RenderImage>>,
     recent_files: Vec<PathBuf>,
+    selected_pages: BTreeSet<u32>,
+    selection_anchor: Option<u32>,
     page_scroll: VirtualListScrollHandle,
     thumbnail_scroll: VirtualListScrollHandle,
     focus_handle: FocusHandle,
@@ -67,6 +81,9 @@ pub struct Workspace {
     zoom: f32,
     password_path: Option<PathBuf>,
     password_input: gpui_kit::Entity<InputState>,
+    extract_range_input: gpui_kit::Entity<InputState>,
+    active_dialog: Option<WorkspaceDialog>,
+    pending_action: Option<PendingAction>,
     status: String,
     pdfium_error: Option<String>,
     open_generation: u64,
@@ -85,6 +102,8 @@ impl Workspace {
                 .placeholder("PDF password")
                 .masked(true)
         });
+        let extract_range_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 1-3, 5"));
         let status = if pdfium_error.is_some() {
             "PDFium is missing. Install it with the script in scripts/.".to_owned()
         } else {
@@ -93,6 +112,7 @@ impl Workspace {
         let mut workspace = Self {
             engine,
             current_doc: None,
+            current_path: None,
             document: None,
             page_images: HashMap::new(),
             thumbnail_images: HashMap::new(),
@@ -102,6 +122,8 @@ impl Workspace {
             failed_pages: HashMap::new(),
             retired_images: Vec::new(),
             recent_files: read_recent_files(),
+            selected_pages: BTreeSet::new(),
+            selection_anchor: None,
             page_scroll: VirtualListScrollHandle::new(),
             thumbnail_scroll: VirtualListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
@@ -111,6 +133,9 @@ impl Workspace {
             zoom: 1.0,
             password_path: None,
             password_input,
+            extract_range_input,
+            active_dialog: None,
+            pending_action: None,
             status,
             pdfium_error,
             open_generation: 0,
@@ -124,9 +149,24 @@ impl Workspace {
     }
 
     fn load_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self
+            .document
+            .as_ref()
+            .is_some_and(|document| document.dirty)
+        {
+            self.pending_action = Some(PendingAction::Open(path));
+            self.status = "Save changes before opening another PDF?".to_owned();
+            cx.notify();
+            return;
+        }
+        self.load_path_now(path, cx);
+    }
+
+    fn load_path_now(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let Some(engine) = self.engine.clone() else {
             return;
         };
+        self.pending_action = None;
         self.open_generation = self.open_generation.wrapping_add(1);
         self.password_path = None;
         let generation = self.open_generation;
@@ -518,231 +558,25 @@ impl Workspace {
             .child(page_surface)
     }
 
-    fn thumbnail_row(&mut self, page: usize, cx: &mut Context<Self>) -> Button {
-        self.request_thumbnail(page as u32, cx);
-        self.next_image_use = self.next_image_use.wrapping_add(1);
-        let image = self.thumbnail_images.get_mut(&(page as u32)).map(|cached| {
-            cached.last_used = self.next_image_use;
-            cached.image.clone()
-        });
-        let page_size = self
-            .document
-            .as_ref()
-            .and_then(|document| document.page_sizes.get(page));
-        let (image_width, image_height) = page_size
-            .map(|size| fitted_thumbnail_size(size.width_pt, size.height_pt))
-            .unwrap_or((104.0, 136.0));
-        let image_view = div()
-            .w(px(image_width))
-            .h(px(image_height))
-            .bg(gpui_kit::rgb(0xffffff))
-            .shadow_sm();
-        let image_view = if let Some(image) = image {
-            image_view.child(img(image).size_full())
-        } else {
-            image_view.flex().items_center().justify_center().child(
-                div()
-                    .text_xs()
-                    .text_color(theme::secondary_text())
-                    .child("…"),
-            )
-        };
-        Button::new(format!("thumbnail-{page}"))
-            .ghost()
-            .w_full()
-            .h(px(THUMBNAIL_ROW_HEIGHT))
-            .on_click(cx.listener(move |workspace, _, _, cx| {
-                workspace
-                    .page_scroll
-                    .scroll_to_item(page, ScrollStrategy::Top);
-                cx.notify();
-            }))
-            .child(
-                v_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .child(image_view)
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme::secondary_text())
-                            .child(format!("Page {}", page + 1)),
-                    ),
-            )
-    }
-
     fn viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let Some(document) = self.document.as_ref() else {
-            let message = self.pdfium_error.as_ref().map_or_else(
-                || self.status.clone(),
-                |error| {
-                    format!(
-                        "PDFium was not found. Run scripts/get-pdfium for this platform.\n\n{error}"
-                    )
-                },
-            );
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p_8()
-                .text_color(theme::secondary_text())
-                .child(message)
-                .into_any_element();
-        };
-        let page_sizes: Vec<_> = document
-            .page_sizes
-            .iter()
-            .map(|page| (page.width_pt, page.height_pt))
-            .collect();
-        let zoom = self.zoom;
-        let scale_factor = window.scale_factor();
-        let display_sizes: Vec<_> = page_sizes
-            .iter()
-            .map(|(width, height)| (*width * zoom, *height * zoom))
-            .collect();
-        let item_sizes = Rc::new(
-            display_sizes
-                .iter()
-                .map(|(width, height)| size(px(*width), px(*height + PAGE_GAP * 2.0)))
-                .collect(),
-        );
-        let viewport_width =
-            (window.bounds().size.width.as_f32() - theme::SIDEBAR_WIDTH).max(240.0);
-        let max_page_width = display_sizes
-            .iter()
-            .map(|(width, _)| *width + PAGE_GAP * 2.0)
-            .fold(0.0_f32, f32::max);
-        let content_width = viewport_width.max(max_page_width);
-        let view = cx.entity();
-        let list = v_virtual_list(
-            view,
-            "pdf-pages",
-            item_sizes,
-            move |workspace, range, _window, cx| {
-                workspace.visible_pages = range.clone();
-                workspace.cancel_offscreen_page_requests(&range);
-                workspace.cancel_offscreen_thumbnail_requests();
-                let render_range = range.start.saturating_sub(1)
-                    ..range.end.saturating_add(1).min(display_sizes.len());
-                for page in render_range.clone() {
-                    let (width_pt, height_pt) = page_sizes[page];
-                    let scale = bounded_render_scale(width_pt, height_pt, zoom, scale_factor);
-                    let scale_bucket = (scale * 100.0).round().max(1.0) as u32;
-                    workspace.request_page_render(page as u32, scale_bucket, cx);
-                    if !workspace.thumbnail_images.contains_key(&(page as u32)) {
-                        workspace.request_thumbnail(page as u32, cx);
-                    }
-                }
-                range
-                    .map(|page| {
-                        let (width, height) = display_sizes[page];
-                        let (width_pt, height_pt) = page_sizes[page];
-                        let scale = bounded_render_scale(width_pt, height_pt, zoom, scale_factor);
-                        let scale_bucket = (scale * 100.0).round().max(1.0) as u32;
-                        workspace.page_row(page, width, height, scale_bucket)
-                    })
-                    .collect()
-            },
-        )
-        .track_scroll(&self.page_scroll)
-        .size_full();
-        div()
-            .id("viewer-scroll")
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_x_scroll()
-            .bg(theme::canvas())
-            .child(div().w(px(content_width)).h_full().child(list))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|workspace, _, window, cx| {
-                    window.focus(&workspace.focus_handle, cx);
-                }),
-            )
-            .into_any_element()
+        viewer::render(self, window, cx)
     }
 
     fn sidebar(&mut self, cx: &mut Context<Self>) -> Div {
-        let mut sidebar = v_flex()
-            .w(px(theme::SIDEBAR_WIDTH))
-            .h_full()
-            .min_h_0()
-            .gap_2()
-            .p_3()
-            .bg(theme::sidebar_tint())
-            .child(Label::new("Recent").text_color(theme::primary_text()));
-
-        if self.recent_files.is_empty() {
-            sidebar = sidebar.child(
-                div()
-                    .pb_2()
-                    .text_xs()
-                    .text_color(theme::secondary_text())
-                    .child("Recently opened PDFs will appear here."),
-            );
-        } else {
-            for path in self.recent_files.iter().take(4) {
-                let path = path.clone();
-                let label = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.display().to_string());
-                sidebar = sidebar.child(
-                    Button::new(format!(
-                        "recent-{}",
-                        self.recent_files
-                            .iter()
-                            .position(|p| p == &path)
-                            .unwrap_or(0)
-                    ))
-                    .ghost()
-                    .w_full()
-                    .label(label)
-                    .on_click(cx.listener(move |workspace, _, _, cx| {
-                        workspace.load_path(path.clone(), cx);
-                    })),
-                );
-            }
-        }
-
-        sidebar = sidebar.child(Label::new("Pages").text_color(theme::primary_text()));
-        let Some(document) = self.document.as_ref() else {
-            return sidebar;
-        };
-        if document.page_count == 0 {
-            return sidebar;
-        }
-        let count = document.page_count as usize;
-        let row_sizes = Rc::new(
-            (0..count)
-                .map(|_| size(px(theme::SIDEBAR_WIDTH - 24.0), px(THUMBNAIL_ROW_HEIGHT)))
-                .collect(),
-        );
-        let list = v_virtual_list(
-            cx.entity(),
-            "page-thumbnails",
-            row_sizes,
-            |workspace, range, _, cx| {
-                workspace.visible_thumbnails = range.clone();
-                workspace.cancel_offscreen_thumbnail_requests();
-                range
-                    .map(|page| workspace.thumbnail_row(page, cx))
-                    .collect()
-            },
-        )
-        .track_scroll(&self.thumbnail_scroll)
-        .size_full();
-        sidebar.child(div().flex_1().min_h_0().child(list))
+        sidebar::render(self, cx)
     }
 
-    fn open_shortcut(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_shortcut(
+        &mut self,
+        key: &str,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match key {
             "o" => self.open_dialog(window, cx),
+            "s" if shift => self.save_as(window, false, cx),
+            "s" => self.save_current(window, cx),
             "+" | "=" => self.zoom_by(1.1, cx),
             "-" => self.zoom_by(1.0 / 1.1, cx),
             "0" => self.set_zoom(1.0, cx),
@@ -766,6 +600,458 @@ impl Workspace {
         self.recent_files.truncate(MAX_RECENT_FILES);
         write_recent_files(&self.recent_files);
     }
+
+    fn select_page(&mut self, page: u32, event: &ClickEvent, cx: &mut Context<Self>) {
+        let (extend, toggle) = match event {
+            ClickEvent::Mouse(event) => (
+                event.down.modifiers.shift,
+                event.down.modifiers.control || event.down.modifiers.platform,
+            ),
+            _ => (false, false),
+        };
+
+        if extend {
+            let anchor = self.selection_anchor.unwrap_or(page);
+            if !toggle {
+                self.selected_pages.clear();
+            }
+            for selected in anchor.min(page)..=anchor.max(page) {
+                self.selected_pages.insert(selected);
+            }
+        } else if toggle {
+            if !self.selected_pages.remove(&page) {
+                self.selected_pages.insert(page);
+            }
+            self.selection_anchor = Some(page);
+        } else {
+            self.selected_pages.clear();
+            self.selected_pages.insert(page);
+            self.selection_anchor = Some(page);
+            self.page_scroll
+                .scroll_to_item(page as usize, ScrollStrategy::Nearest);
+        }
+        cx.notify();
+    }
+
+    fn selected_page_indices(&self) -> Vec<u32> {
+        self.selected_pages.iter().copied().collect()
+    }
+
+    fn reorder_drop(
+        &mut self,
+        dragged: &[u32],
+        target: u32,
+        window_handle: gpui_kit::AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((engine, doc, document)) = self
+            .engine
+            .clone()
+            .zip(self.current_doc)
+            .zip(self.document.as_ref())
+            .map(|((engine, doc), document)| (engine, doc, document.clone()))
+        else {
+            return;
+        };
+        let Some(order) = page_order_after_drop(document.page_count, dragged, target) else {
+            return;
+        };
+        self.start_page_mutation(
+            async move { engine.reorder_pages(doc, order).await },
+            "Reordering pages…",
+            window_handle,
+            cx,
+        );
+    }
+
+    fn delete_selected_pages(
+        &mut self,
+        window_handle: gpui_kit::AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((engine, doc)) = self.engine.clone().zip(self.current_doc) else {
+            return;
+        };
+        let pages = self.selected_page_indices();
+        if pages.is_empty() {
+            self.status = "Select one or more pages first.".to_owned();
+            cx.notify();
+            return;
+        }
+        self.start_page_mutation(
+            async move { engine.delete_pages(doc, pages).await },
+            "Deleting pages…",
+            window_handle,
+            cx,
+        );
+    }
+
+    fn rotate_selected_pages(
+        &mut self,
+        degrees: i32,
+        window_handle: gpui_kit::AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((engine, doc)) = self.engine.clone().zip(self.current_doc) else {
+            return;
+        };
+        let pages = self.selected_page_indices();
+        if pages.is_empty() {
+            self.status = "Select one or more pages first.".to_owned();
+            cx.notify();
+            return;
+        }
+        self.start_page_mutation(
+            async move { engine.rotate_pages(doc, pages, degrees).await },
+            "Rotating pages…",
+            window_handle,
+            cx,
+        );
+    }
+
+    fn start_page_mutation<F>(
+        &mut self,
+        operation: F,
+        in_progress: &'static str,
+        window_handle: gpui_kit::AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) where
+        F: Future<Output = Result<DocMeta, PdfError>> + 'static,
+    {
+        self.clear_document_images();
+        self.status = in_progress.to_owned();
+        cx.notify();
+        let view = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let result = operation.await;
+            let notification = view.update(cx, |workspace, cx| match result {
+                Ok(meta) if workspace.current_doc == Some(meta.id) => {
+                    workspace.document = Some(meta.clone());
+                    workspace.clear_document_images();
+                    workspace.selected_pages.clear();
+                    workspace.selection_anchor = None;
+                    if meta.page_count > 0 {
+                        let page = workspace
+                            .page_scroll
+                            .top_item()
+                            .min(meta.page_count.saturating_sub(1) as usize);
+                        workspace
+                            .page_scroll
+                            .scroll_to_item(page, ScrollStrategy::Nearest);
+                    }
+                    workspace.status = format!("Updated PDF — {} pages", meta.page_count);
+                    cx.notify();
+                    None
+                }
+                Ok(_) => None,
+                Err(error) => {
+                    tracing::error!(%error, "PDF page operation failed");
+                    let message = format!("Page operation failed: {error}");
+                    workspace.status = message.clone();
+                    cx.notify();
+                    Some(message)
+                }
+            });
+            if let Ok(Some(message)) = notification {
+                cx.update_window(window_handle, |_, window, cx| {
+                    window.push_notification(Notification::error(message), cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn open_extract_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.document.is_some() {
+            self.active_dialog = Some(WorkspaceDialog::Extract);
+            cx.notify();
+        }
+    }
+
+    fn extract_range(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((engine, doc, document)) = self
+            .engine
+            .clone()
+            .zip(self.current_doc)
+            .zip(self.document.as_ref())
+            .map(|((engine, doc), document)| (engine, doc, document.clone()))
+        else {
+            return;
+        };
+        let range = self.extract_range_input.read(cx).unmask_value().to_string();
+        let pages = match sanson_core::parse_page_range(&range, document.page_count) {
+            Ok(pages) => pages,
+            Err(error) => {
+                window.push_notification(Notification::error(error.to_string()), cx);
+                return;
+            }
+        };
+        let directory = self
+            .current_path
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let save_path = cx.prompt_for_new_path(&directory, Some("extracted.pdf"));
+        self.active_dialog = None;
+        self.status = "Choose where to save the extracted pages…".to_owned();
+        cx.notify();
+        let window_handle = window.window_handle();
+        let view = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let result = match save_path.await {
+                Ok(Ok(Some(path))) => engine
+                    .extract_pages(doc, pages, path.clone())
+                    .await
+                    .map(|()| path),
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => Err(PdfError::Io(error.to_string())),
+            };
+            let notification = view.update(cx, |workspace, cx| match result {
+                Ok(path) if workspace.current_doc == Some(doc) => {
+                    workspace.status = format!("Extracted pages to {}", path.display());
+                    cx.notify();
+                    None
+                }
+                Ok(_) => None,
+                Err(error) => {
+                    tracing::error!(%error, "could not extract PDF pages");
+                    let message = format!("Could not extract pages: {error}");
+                    workspace.status = message.clone();
+                    cx.notify();
+                    Some(message)
+                }
+            });
+            if let Ok(Some(message)) = notification {
+                cx.update_window(window_handle, |_, window, cx| {
+                    window.push_notification(Notification::error(message), cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn open_merge_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.document.is_some() {
+            self.active_dialog = Some(WorkspaceDialog::Merge);
+            cx.notify();
+        }
+    }
+
+    fn merge_with_picker(
+        &mut self,
+        placement: MergePlacement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((engine, doc, document)) = self
+            .engine
+            .clone()
+            .zip(self.current_doc)
+            .zip(self.document.as_ref())
+            .map(|((engine, doc), document)| (engine, doc, document.clone()))
+        else {
+            return;
+        };
+        let insert_at = match placement {
+            MergePlacement::Start => 0,
+            MergePlacement::End => document.page_count,
+            MergePlacement::AfterCurrent => {
+                self.page_scroll
+                    .top_item()
+                    .saturating_add(1)
+                    .min(document.page_count as usize) as u32
+            }
+        };
+        let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose a PDF to merge".into()),
+        });
+        self.active_dialog = None;
+        self.status = "Choose a PDF to merge…".to_owned();
+        cx.notify();
+        let window_handle = window.window_handle();
+        let view = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            view.update(cx, |workspace, cx| {
+                workspace.start_page_mutation(
+                    async move { engine.merge_from(doc, path, insert_at).await },
+                    "Merging PDF…",
+                    window_handle,
+                    cx,
+                );
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn save_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.current_path.clone() else {
+            self.save_as(window, false, cx);
+            return;
+        };
+        self.save_to_path(path, false, window.window_handle(), cx);
+    }
+
+    fn save_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(path) = self.current_path.clone() {
+            self.save_to_path(path, true, window.window_handle(), cx);
+        } else {
+            self.save_as(window, true, cx);
+        }
+    }
+
+    fn save_as(&mut self, window: &mut Window, continue_pending: bool, cx: &mut Context<Self>) {
+        let directory = self
+            .current_path
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let suggested = self
+            .current_path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "document.pdf".to_owned());
+        let save_path = cx.prompt_for_new_path(&directory, Some(&suggested));
+        let view = cx.entity().downgrade();
+        let window_handle = window.window_handle();
+        cx.spawn(async move |_, cx| {
+            if let Ok(Ok(Some(path))) = save_path.await {
+                view.update(cx, |workspace, cx| {
+                    workspace.save_to_path(path, continue_pending, window_handle, cx)
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn save_to_path(
+        &mut self,
+        path: PathBuf,
+        continue_pending: bool,
+        window_handle: gpui_kit::AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((engine, doc)) = self.engine.clone().zip(self.current_doc) else {
+            return;
+        };
+        self.status = "Saving PDF…".to_owned();
+        cx.notify();
+        let view = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let result = engine.save(doc, path.clone()).await;
+            let update = view.update(cx, |workspace, cx| match result {
+                Ok(()) if workspace.current_doc == Some(doc) => {
+                    workspace.current_path = Some(path.clone());
+                    if let Some(document) = workspace.document.as_mut() {
+                        document.dirty = false;
+                    }
+                    workspace.add_recent_file(path.clone());
+                    workspace.status = format!("Saved {}", path.display());
+                    let continuation = if continue_pending {
+                        workspace.pending_action.take()
+                    } else {
+                        None
+                    };
+                    cx.notify();
+                    (Some(continuation), None)
+                }
+                Ok(()) => (None, None),
+                Err(error) => {
+                    tracing::error!(%error, "could not save PDF");
+                    let message = format!("Could not save PDF: {error}");
+                    workspace.status = message.clone();
+                    cx.notify();
+                    (None, Some(message))
+                }
+            });
+            let Ok((continuation, notification)) = update else {
+                return;
+            };
+            if let Some(message) = notification {
+                cx.update_window(window_handle, |_, window, cx| {
+                    window.push_notification(Notification::error(message), cx);
+                })
+                .ok();
+            }
+            if let Some(Some(action)) = continuation {
+                match action {
+                    PendingAction::Open(path) => {
+                        view.update(cx, |workspace, cx| workspace.load_path_now(path, cx))
+                            .ok();
+                    }
+                    PendingAction::Close => {
+                        cx.update_window(window_handle, |_, window, _| window.remove_window())
+                            .ok();
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn continue_without_saving(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let action = self.pending_action.take();
+        match action {
+            Some(PendingAction::Open(path)) => self.load_path_now(path, cx),
+            Some(PendingAction::Close) => window.remove_window(),
+            None => {}
+        }
+    }
+
+    fn cancel_pending_action(&mut self, cx: &mut Context<Self>) {
+        self.pending_action = None;
+        cx.notify();
+    }
+}
+
+impl Render for DragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .p_2()
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(theme::glass_border())
+            .bg(theme::sidebar_tint())
+            .text_sm()
+            .text_color(theme::primary_text())
+            .child(self.label.clone())
+    }
+}
+
+fn page_order_after_drop(page_count: u32, dragged: &[u32], target: u32) -> Option<Vec<u32>> {
+    if target >= page_count || dragged.is_empty() {
+        return None;
+    }
+    let moved = dragged.iter().copied().collect::<BTreeSet<_>>();
+    if moved.len() != dragged.len()
+        || moved.iter().any(|page| *page >= page_count)
+        || moved.contains(&target)
+    {
+        return None;
+    }
+
+    let mut order = (0..page_count)
+        .filter(|page| !moved.contains(page))
+        .collect::<Vec<_>>();
+    let destination = order.iter().position(|page| *page == target)?;
+    order.splice(destination..destination, moved);
+    let original = (0..page_count).collect::<Vec<_>>();
+    (order != original).then_some(order)
 }
 
 async fn open_pdf_for_view(
@@ -794,10 +1080,11 @@ async fn open_pdf_for_view(
             return;
         }
         Err(error) => {
+            let message = format!("Could not open {}: {error}", path.display());
             view.update(cx, |workspace, cx| {
                 if workspace.open_generation == generation {
                     workspace.password_path = None;
-                    workspace.status = format!("Could not open {}: {error}", path.display());
+                    workspace.status = message.clone();
                     cx.notify();
                 }
             })
@@ -826,7 +1113,10 @@ async fn open_pdf_for_view(
         let previous_doc = workspace.current_doc.replace(meta.id);
         workspace.clear_document_images();
         workspace.document = Some(meta.clone());
+        workspace.current_path = Some(path.clone());
         workspace.password_path = None;
+        workspace.selected_pages.clear();
+        workspace.selection_anchor = None;
         workspace.visible_pages = 0..1;
         workspace.visible_thumbnails = 0..0;
         workspace.zoom = 1.0;
@@ -926,6 +1216,25 @@ impl Render for Workspace {
             let _ = window.drop_image(image);
         }
 
+        let close_view = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, app| {
+            close_view
+                .update(app, |workspace, cx| {
+                    if workspace
+                        .document
+                        .as_ref()
+                        .is_some_and(|document| document.dirty)
+                    {
+                        workspace.pending_action = Some(PendingAction::Close);
+                        cx.notify();
+                        false
+                    } else {
+                        true
+                    }
+                })
+                .unwrap_or(true)
+        });
+
         let open_button = Button::new("open-pdf")
             .label("Open PDF")
             .on_click(cx.listener(|workspace, _, window, cx| workspace.open_dialog(window, cx)));
@@ -935,33 +1244,18 @@ impl Render for Workspace {
         let zoom_in = Button::new("zoom-in")
             .label("+")
             .on_click(cx.listener(|workspace, _, _, cx| workspace.zoom_by(1.1, cx)));
-        let zoom_panel = div()
-            .relative()
-            .w(px(theme::GLASS_PANEL_WIDTH))
-            .h(px(theme::GLASS_PANEL_HEIGHT))
-            .rounded(px(theme::GLASS_PANEL_RADIUS))
-            .overflow_hidden()
-            .border_1()
-            .border_color(theme::glass_border())
-            .bg(theme::glass_tint())
-            .child(
-                Button::new("zoom-reset")
-                    .ghost()
-                    .w_full()
-                    .h_full()
-                    .text_color(theme::glass_text())
-                    .label(format!("{:.0}%", self.zoom * 100.0))
-                    .on_click(cx.listener(|workspace, _, _, cx| workspace.set_zoom(1.0, cx))),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(px(12.0))
-                    .right(px(12.0))
-                    .h(px(1.0))
-                    .bg(theme::glass_highlight()),
-            );
+        let zoom_panel = crate::glass::panel(
+            Button::new("zoom-reset")
+                .ghost()
+                .w_full()
+                .h_full()
+                .text_color(theme::glass_text())
+                .label(format!("{:.0}%", self.zoom * 100.0))
+                .on_click(cx.listener(|workspace, _, _, cx| workspace.set_zoom(1.0, cx))),
+            theme::GLASS_PANEL_RADIUS,
+        )
+        .w(px(theme::GLASS_PANEL_WIDTH))
+        .h(px(theme::GLASS_PANEL_HEIGHT));
         let fit_width = Button::new("fit-width")
             .ghost()
             .label("Fit width")
@@ -1017,6 +1311,72 @@ impl Render for Workspace {
             );
         }
 
+        let mut operations_toolbar = h_flex()
+            .w_full()
+            .h(px(42.0))
+            .items_center()
+            .gap_1()
+            .px_2()
+            .bg(theme::chrome_tint());
+        if self.document.is_some() {
+            operations_toolbar = operations_toolbar
+                .child(
+                    div()
+                        .mr_1()
+                        .text_xs()
+                        .text_color(theme::secondary_text())
+                        .child(format!("{} selected", self.selected_pages.len())),
+                )
+                .child(
+                    Button::new("delete-pages")
+                        .ghost()
+                        .label("Delete")
+                        .on_click(cx.listener(|workspace, _, window, cx| {
+                            workspace.delete_selected_pages(window.window_handle(), cx)
+                        })),
+                )
+                .child(
+                    Button::new("rotate-left")
+                        .ghost()
+                        .label("↶")
+                        .on_click(cx.listener(|workspace, _, window, cx| {
+                            workspace.rotate_selected_pages(-90, window.window_handle(), cx)
+                        })),
+                )
+                .child(
+                    Button::new("rotate-right")
+                        .ghost()
+                        .label("↷")
+                        .on_click(cx.listener(|workspace, _, window, cx| {
+                            workspace.rotate_selected_pages(90, window.window_handle(), cx)
+                        })),
+                )
+                .child(
+                    Button::new("extract-pages")
+                        .ghost()
+                        .label("Extract…")
+                        .on_click(
+                            cx.listener(|workspace, _, _, cx| workspace.open_extract_dialog(cx)),
+                        ),
+                )
+                .child(
+                    Button::new("merge-pdf").ghost().label("Merge…").on_click(
+                        cx.listener(|workspace, _, _, cx| workspace.open_merge_dialog(cx)),
+                    ),
+                )
+                .child(Button::new("save-pdf").ghost().label("Save").on_click(
+                    cx.listener(|workspace, _, window, cx| workspace.save_current(window, cx)),
+                ))
+                .child(
+                    Button::new("save-pdf-as")
+                        .ghost()
+                        .label("Save As…")
+                        .on_click(cx.listener(|workspace, _, window, cx| {
+                            workspace.save_as(window, false, cx)
+                        })),
+                );
+        }
+
         let sidebar = self.sidebar(cx);
         let viewer = self.viewer(window, cx);
         let body = h_flex()
@@ -1063,12 +1423,24 @@ impl Render for Workspace {
             .child(event_listener)
             .child(
                 TitleBar::new().bg(theme::chrome_tint()).child(
-                    h_flex()
-                        .w_full()
-                        .child(Label::new("Sanson PDF").text_color(theme::primary_text())),
+                    h_flex().w_full().child(
+                        Label::new(
+                            if self
+                                .document
+                                .as_ref()
+                                .is_some_and(|document| document.dirty)
+                            {
+                                "Sanson PDF •"
+                            } else {
+                                "Sanson PDF"
+                            },
+                        )
+                        .text_color(theme::primary_text()),
+                    ),
                 ),
             )
             .child(toolbar)
+            .child(operations_toolbar)
             .child(body);
 
         let drop_view = cx.entity().downgrade();
@@ -1080,84 +1452,49 @@ impl Render for Workspace {
             }
         });
 
-        if self.password_path.is_some() {
-            let prompt =
-                v_flex()
-                    .w(px(360.0))
-                    .gap_3()
-                    .p_5()
-                    .rounded(px(16.0))
-                    .border_1()
-                    .border_color(theme::glass_border())
-                    .bg(theme::sidebar_tint())
-                    .shadow_lg()
-                    .child(Label::new("Password required").text_color(theme::primary_text()))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(theme::secondary_text())
-                            .child("Enter the password to open this PDF."),
-                    )
-                    .child(Input::new(&self.password_input).mask_toggle())
-                    .child(
-                        h_flex()
-                            .justify_end()
-                            .gap_2()
-                            .child(
-                                Button::new("password-cancel")
-                                    .ghost()
-                                    .label("Cancel")
-                                    .on_click(cx.listener(|workspace, _, _, cx| {
-                                        workspace.open_generation =
-                                            workspace.open_generation.wrapping_add(1);
-                                        workspace.password_path = None;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(Button::new("password-submit").label("Open").on_click(
-                                cx.listener(|workspace, _, window, cx| {
-                                    workspace.submit_password(window, cx)
-                                }),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme::secondary_text())
-                            .child(self.status.clone()),
-                    );
-            root = root.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .right_0()
-                    .bottom_0()
-                    .left_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(gpui_kit::hsla(220.0, 0.2, 0.08, 0.45))
-                    .child(prompt),
-            );
+        for overlay in dialogs::render(self, cx) {
+            root = root.child(overlay);
         }
 
         let key_view = cx.entity().downgrade();
         root.on_key_down(move |event, window, app| {
             let modifiers = event.keystroke.modifiers;
-            if !modifiers.control && !modifiers.platform {
-                return;
-            }
             let key = event.keystroke.key.clone();
-            key_view
-                .update(app, |workspace, cx| {
-                    workspace.open_shortcut(&key, window, cx)
-                })
-                .ok();
+            if modifiers.control || modifiers.platform {
+                let shift = modifiers.shift;
+                key_view
+                    .update(app, |workspace, cx| {
+                        workspace.open_shortcut(&key, shift, window, cx)
+                    })
+                    .ok();
+            }
         })
         .on_pinch(
             cx.listener(|workspace, event: &gpui_kit::PinchEvent, _, cx| {
                 workspace.zoom_by(event.delta.exp(), cx);
             }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page_order_after_drop;
+
+    #[test]
+    fn drops_a_group_before_the_target_in_original_order() {
+        assert_eq!(
+            page_order_after_drop(5, &[1, 3], 4),
+            Some(vec![0, 2, 1, 3, 4])
+        );
+    }
+
+    #[test]
+    fn ignores_noop_and_invalid_drag_targets() {
+        assert_eq!(page_order_after_drop(4, &[1], 2), None);
+        assert_eq!(page_order_after_drop(4, &[2], 2), None);
+        assert_eq!(page_order_after_drop(4, &[1, 1], 3), None);
+        assert_eq!(page_order_after_drop(4, &[4], 1), None);
+        assert_eq!(page_order_after_drop(4, &[0], 9), None);
     }
 }

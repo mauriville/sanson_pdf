@@ -224,4 +224,94 @@ impl Engine {
             .map_err(|_| PdfError::WorkerStopped)?;
         response.await.map_err(|_| PdfError::WorkerStopped)
     }
+
+    pub async fn delete_pages(&self, doc: DocId, pages: Vec<u32>) -> Result<DocMeta, PdfError> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::DeletePages { doc, pages, reply })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        response.await.map_err(|_| PdfError::WorkerStopped)?
+    }
+
+    pub async fn rotate_pages(
+        &self,
+        doc: DocId,
+        pages: Vec<u32>,
+        degrees: i32,
+    ) -> Result<DocMeta, PdfError> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::RotatePages {
+                doc,
+                pages,
+                degrees,
+                reply,
+            })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        response.await.map_err(|_| PdfError::WorkerStopped)?
+    }
+
+    /// Replaces the document's page sequence with a zero-based permutation.
+    pub async fn reorder_pages(
+        &self,
+        doc: DocId,
+        new_order: Vec<u32>,
+    ) -> Result<DocMeta, PdfError> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::ReorderPages {
+                doc,
+                new_order,
+                reply,
+            })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        response.await.map_err(|_| PdfError::WorkerStopped)?
+    }
+
+    /// Writes selected zero-based pages, in the requested order, to a new PDF.
+    pub async fn extract_pages(
+        &self,
+        doc: DocId,
+        pages: Vec<u32>,
+        out: PathBuf,
+    ) -> Result<(), PdfError> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::ExtractPages {
+                doc,
+                pages,
+                out,
+                reply,
+            })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        response.await.map_err(|_| PdfError::WorkerStopped)?
+    }
+
+    /// Inserts every page from `other` before `insert_at` (zero-based; page_count appends).
+    pub async fn merge_from(
+        &self,
+        doc: DocId,
+        other: PathBuf,
+        insert_at: u32,
+    ) -> Result<DocMeta, PdfError> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::MergeFrom {
+                doc,
+                other,
+                insert_at,
+                reply,
+            })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        response.await.map_err(|_| PdfError::WorkerStopped)?
+    }
+
+    /// Saves a document to a path using a same-directory temporary file and replacement.
+    pub async fn save(&self, doc: DocId, path: PathBuf) -> Result<(), PdfError> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::Save { doc, path, reply })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        response.await.map_err(|_| PdfError::WorkerStopped)?
+    }
 }
