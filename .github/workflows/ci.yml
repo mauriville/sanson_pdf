@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Install PDFium (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\scripts\get-pdfium.ps1
+      - name: Install PDFium (macOS)
+        if: runner.os == 'macOS'
+        run: ./scripts/get-pdfium.sh
+      - name: Test
+        run: cargo test --workspace
+      - name: Build
+        run: cargo build --workspace

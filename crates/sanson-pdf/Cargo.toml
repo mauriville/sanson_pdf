@@ -1,0 +1,13 @@
+[package]
+name = "sanson-pdf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+gpui-kit = { git = "https://github.com/longbridge/gpui-kit", rev = "1c59d661e04f95ffa6afa7f751675118689bec63", version = "0.11.0" }
+image = "0.25.10"
+sanson-core = { path = "../sanson-core" }
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"

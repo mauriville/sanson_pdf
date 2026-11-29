@@ -1,0 +1,11 @@
+[package]
+name = "sanson-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+crossbeam-channel = "0.5.17"
+futures = "0.3.34"
+pdfium-render = "0.9.6"
+thiserror = "2.0.21"

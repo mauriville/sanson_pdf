@@ -1,0 +1,10 @@
+//! PDF operations for Sanson PDF. This crate intentionally has no UI dependency.
+
+mod engine;
+mod error;
+pub mod geometry;
+mod loader;
+mod worker;
+
+pub use engine::{Bitmap, DocId, DocMeta, Engine, PageSize};
+pub use error::PdfError;
