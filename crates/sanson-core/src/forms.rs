@@ -169,6 +169,19 @@ pub(crate) fn list_form_fields(document: &PdfDocument<'_>) -> Result<Vec<FormFie
     Ok(result)
 }
 
+pub(crate) fn flatten_form_fields(document: &mut PdfDocument<'_>) -> Result<(), PdfError> {
+    let page_count = document.pages().len();
+    for index in 0..page_count {
+        document
+            .pages_mut()
+            .get(index)
+            .map_err(|error| PdfError::Pdfium(error.to_string()))?
+            .flatten()
+            .map_err(|error| PdfError::Pdfium(error.to_string()))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn set_field_value(
     document: &mut PdfDocument<'_>,
     id: FieldId,

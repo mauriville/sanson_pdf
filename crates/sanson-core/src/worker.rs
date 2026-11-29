@@ -86,6 +86,10 @@ pub(super) enum Command {
         value: FieldValue,
         reply: oneshot::Sender<Result<DocMeta, PdfError>>,
     },
+    FlattenForms {
+        doc: DocId,
+        reply: oneshot::Sender<Result<DocMeta, PdfError>>,
+    },
 }
 
 pub(super) fn start_worker() -> Result<Sender<Command>, PdfError> {
@@ -278,6 +282,16 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                             document_meta(doc, document, true)
                         }),
                 };
+                let _ = reply.send(result);
+            }
+            Command::FlattenForms { doc, reply } => {
+                let result = documents
+                    .get_mut(&doc)
+                    .ok_or(PdfError::UnknownDocument(doc))
+                    .and_then(|document| {
+                        forms::flatten_form_fields(document)?;
+                        document_meta(doc, document, true)
+                    });
                 let _ = reply.send(result);
             }
         }

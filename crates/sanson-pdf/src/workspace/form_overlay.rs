@@ -1,5 +1,8 @@
 use super::*;
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    component::{Disableable as _, scroll::ScrollableElement as _},
+    prelude::FluentBuilder as _,
+};
 
 pub(super) fn render_page(
     workspace: &mut Workspace,
@@ -30,6 +33,7 @@ pub(super) fn render_page(
         let height = (field.bounds.bottom - field.bounds.top).max(12.0) * zoom;
         let id = field.id;
         let tab_index = field_tab_index(id);
+        let focus_handle = workspace.form_focus_handles.get(&id).cloned();
         let editor = match field.kind {
             FormFieldKind::Text => {
                 let input = workspace.form_input(&field, window, cx);
@@ -37,11 +41,13 @@ pub(super) fn render_page(
                     FormInput::Text(input) => Input::new(&input)
                         .w_full()
                         .h_full()
+                        .disabled(workspace.form_edits_locked)
                         .tab_index(tab_index)
                         .into_any_element(),
                     FormInput::Multiline(input) => Textarea::new(&input)
                         .w_full()
                         .h_full()
+                        .disabled(workspace.form_edits_locked)
                         .tab_index(tab_index)
                         .into_any_element(),
                 };
@@ -71,8 +77,12 @@ pub(super) fn render_page(
                 .ghost()
                 .w_full()
                 .h_full()
+                .disabled(workspace.form_edits_locked)
                 .tab_index(tab_index)
                 .label(if checked { "✓" } else { "" });
+                if let Some(focus_handle) = focus_handle.as_ref() {
+                    button = button.track_focus(focus_handle);
+                }
                 if !field.read_only {
                     button = button.on_click(cx.listener(move |workspace, _, _, cx| {
                         workspace.set_form_edit(id, FieldValue::Checked(!checked), cx);
@@ -108,13 +118,14 @@ pub(super) fn render_page(
                     });
                 let checked =
                     edited_selection.map_or(field.checked, |selected_id| selected_id == id);
-                let button = Button::new(format!(
+                let mut button = Button::new(format!(
                     "form-radio-{}-{}",
                     id.page_index, id.annotation_index
                 ))
                 .ghost()
                 .w_full()
                 .h_full()
+                .disabled(workspace.form_edits_locked)
                 .tab_index(tab_index)
                 .label(if checked { "●" } else { "○" })
                 .when(!field.read_only, |button| {
@@ -122,6 +133,9 @@ pub(super) fn render_page(
                         workspace.set_form_edit(id, FieldValue::Checked(true), cx);
                     }))
                 });
+                if let Some(focus_handle) = focus_handle.as_ref() {
+                    button = button.track_focus(focus_handle);
+                }
                 Some(
                     div()
                         .absolute()
@@ -149,13 +163,14 @@ pub(super) fn render_page(
                     .get(selected)
                     .map(|option| option.label.clone())
                     .unwrap_or_else(|| field.value.clone());
-                let button = Button::new(format!(
+                let mut button = Button::new(format!(
                     "form-choice-{}-{}",
                     id.page_index, id.annotation_index
                 ))
                 .ghost()
                 .w_full()
                 .h_full()
+                .disabled(workspace.form_edits_locked)
                 .tab_index(tab_index)
                 .label(format!("{label} ▾"))
                 .when(!field.read_only, |button| {
@@ -164,22 +179,43 @@ pub(super) fn render_page(
                         cx.notify();
                     }))
                 });
+                if let Some(focus_handle) = focus_handle.as_ref() {
+                    button = button.track_focus(focus_handle);
+                }
+
+                let active = workspace.active_choice == Some(id);
+                let field_height = height.max(20.0);
+                let menu_height = (field.options.len() as f32 * 30.0).min(240.0);
                 let mut control = div()
                     .absolute()
                     .left(px(left))
                     .top(px(top))
                     .w(px(width.max(64.0)))
-                    .h(px(height.max(20.0)))
+                    .h(px(field_height + if active { menu_height } else { 0.0 }))
                     .border_1()
                     .border_color(gpui_kit::hsla(212.0, 0.55, 0.4, 0.75))
                     .bg(gpui_kit::hsla(0.0, 0.0, 1.0, 0.9))
-                    .child(button);
-                if workspace.active_choice == Some(id) {
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .w_full()
+                            .h(px(field_height))
+                            .child(button),
+                    );
+                if active {
+                    control = control.on_mouse_down_out(cx.listener(|workspace, _, _, cx| {
+                        workspace.active_choice = None;
+                        cx.notify();
+                    }));
                     let mut options = v_flex()
                         .absolute()
-                        .left(px(left))
-                        .top(px(top + height.max(20.0)))
+                        .left_0()
+                        .top(px(field_height))
                         .w(px(width.max(120.0)))
+                        .h(px(menu_height))
+                        .overflow_y_scrollbar()
                         .bg(gpui_kit::rgb(0xf8f9fb))
                         .border_1()
                         .border_color(theme::glass_border())
@@ -194,7 +230,8 @@ pub(super) fn render_page(
                             ))
                             .ghost()
                             .w_full()
-                            .tab_index(tab_index.saturating_add(index as isize + 1))
+                            .h(px(30.0))
+                            .disabled(workspace.form_edits_locked)
                             .label(label)
                             .on_click(cx.listener(
                                 move |workspace, _, _, cx| {
@@ -218,6 +255,7 @@ pub(super) fn render_page(
         if let Some(editor) = editor {
             overlay = overlay.child(editor);
         }
+        workspace.focus_pending_form_field(id, window, cx);
     }
     overlay
 }

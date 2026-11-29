@@ -340,4 +340,13 @@ impl Engine {
             .map_err(|_| PdfError::WorkerStopped)?;
         response.await.map_err(|_| PdfError::WorkerStopped)?
     }
+
+    /// Flattens form widgets and annotations into page contents.
+    pub async fn flatten_forms(&self, doc: DocId) -> Result<DocMeta, PdfError> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::FlattenForms { doc, reply })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        response.await.map_err(|_| PdfError::WorkerStopped)?
+    }
 }
