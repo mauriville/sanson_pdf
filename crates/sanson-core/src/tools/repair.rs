@@ -51,6 +51,7 @@ pub async fn repair_pdf(
                 }
             }
         }
+        Err(PdfError::PasswordRequired) if password.is_none() => Err(PdfError::PasswordRequired),
         Err(pdfium_error) => {
             fallback_repair(&input, &output, password, Some(pdfium_error.to_string()))
         }
@@ -66,6 +67,9 @@ fn fallback_repair(
     let bytes = fs::read(input).map_err(|error| PdfError::Io(error.to_string()))?;
     let options = password.map_or_else(LoadOptions::default, LoadOptions::with_password);
     let mut document = Document::load_mem_with_options(&bytes, options).map_err(|error| {
+        if matches!(error, lopdf::Error::InvalidPassword) {
+            return PdfError::PasswordRequired;
+        }
         let fallback_error = error.to_string();
         match pdfium_error {
             Some(pdfium_error) => PdfError::Tool(format!(

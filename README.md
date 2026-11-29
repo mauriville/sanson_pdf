@@ -89,6 +89,29 @@ on Windows. This uses additional memory approximately equal to the PDF file size
 Signatures are visual image stamps only. They do not certify a PDF or provide cryptographic
 identity, tamper detection, or certificate-based signing.
 
+## PDF tools and CLI (M5)
+
+Open **Tools…** in the operations toolbar to split the current document, convert pages to PNG,
+combine images into an A4 PDF, protect or unlock a copy, add page numbers or a DRAFT watermark,
+crop pages, repair a PDF, or export plain text / Markdown. Tool outputs are saved separately so
+the open source file is not silently replaced. The UI currently uses practical defaults:
+150 DPI, A4 image-to-PDF pages, a DRAFT watermark, and 24 pt crop margins.
+
+The `sanson-cli` binary exposes the same batch operations plus additional options:
+
+```powershell
+cargo run -p sanson-cli -- split input.pdf .\pages
+cargo run -p sanson-cli -- images-to-pdf .\scan-*.jpg --output scans.pdf --fit a4
+cargo run -p sanson-cli -- page-numbers input.pdf numbered.pdf --position bottom-right
+cargo run -p sanson-cli -- watermark input.pdf marked.pdf --text CONFIDENTIAL --opacity 0.2
+cargo run -p sanson-cli -- text input.pdf extracted.md --format markdown
+```
+
+Protect and unlock prompt for passwords without echoing them. For scripted use, pass
+`--password-stdin`; passwords are never accepted as command-line arguments. The CLI also
+includes `merge`, `to-images`, `crop`, and `repair` subcommands; run
+`cargo run -p sanson-cli -- --help` for the complete option list.
+
 ## Glass screenshots
 
 Windows 11 M0 capture:
