@@ -37,8 +37,9 @@ rustup default stable
 cargo run -p sanson-pdf -- test-files/sample.pdf
 ```
 
-For cross-compilation, install the `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust
-targets. Package signing and notarization are part of the packaging milestone.
+The release bundle currently targets Apple Silicon (`aarch64-apple-darwin`). It is ad-hoc
+signed for local use; distribution outside your Mac requires Developer ID signing and
+notarization.
 
 ## App icons
 
@@ -49,8 +50,35 @@ the Windows `.ico` and macOS `.icns` files with:
 cargo run -p xtask -- icons
 ```
 
-The Windows icon is embedded in the executable at build time. The `.icns` asset is ready for
-the macOS `.app` bundle, which is part of the packaging milestone.
+The Windows icon is embedded in the executable at build time. The macOS bundle includes the
+`.icns` asset.
+
+## Release bundles
+
+On an Apple Silicon Mac, install PDFium and build the `.app` bundle and DMG:
+
+```sh
+./scripts/get-pdfium.sh
+cargo run -p xtask -- bundle-mac
+```
+
+Outputs are written to `target/bundle/`:
+`Sanson PDF.app` and `Sanson-PDF-<version>-mac-arm64.dmg`. The bundle contains the app, the
+CLI executable, and an arm64 copy of PDFium.
+
+On Windows x64, install PDFium and Inno Setup 6, then build the ZIP and setup installer:
+
+```powershell
+.\scripts\get-pdfium.ps1
+cargo run -p xtask -- bundle-windows
+```
+
+The ZIP contains `sanson-pdf.exe`, `sanson-cli.exe`, and `pdfium.dll`. The installer registers
+Sanson PDF as an app that can open PDFs and offers to open Windows Default Apps settings so you
+can select it as the default. Windows controls the final default-app choice.
+
+The `release` GitHub Actions workflow builds both platform bundles on `v*` tags or by manual
+dispatch and uploads them as workflow artifacts; it does not publish a GitHub Release.
 
 ## Development checks
 

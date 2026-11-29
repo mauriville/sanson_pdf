@@ -273,10 +273,11 @@ output opens correctly in Adobe Reader / Edge / Preview.
 
 ### M6 — Polish & packaging
 Undo for last page op, settings (theme, backdrop, reduce transparency), icons, About.
-Ship CLI with the app. Windows: `winresource` icon, zip with `pdfium.dll`, installer
-(Inno Setup / cargo-wix) with `.pdf` association. macOS: `.app` with dylib in
-`Contents/Frameworks`, universal binary, Developer ID sign + notarize (needs Apple Developer
-account), `.dmg`, PDF document type in Info.plist.
+Ship CLI with the app. Windows x64: embedded icon, ZIP with `pdfium.dll`, and Inno Setup
+installer registering `.pdf` as an available file type. macOS Apple Silicon: arm64 `.app`
+with the icon, PDFium in `Contents/Frameworks`, PDF document type in Info.plist, ad-hoc
+signature, and `.dmg`. Developer ID signing and notarization require an Apple Developer
+account and remain a distribution follow-up.
 
 ## 9. Quality rules
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` pass on both OSes (CI enforces).

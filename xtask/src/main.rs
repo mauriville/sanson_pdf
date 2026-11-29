@@ -1,3 +1,5 @@
+mod bundle;
+
 use std::{env, error::Error, fmt::Write as _, fs, path::Path};
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -6,6 +8,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             generate_icons()?;
             println!("Generated Windows and macOS icons in assets/app-icon/");
         }
+        Some("bundle-mac") => bundle::mac()?,
+        Some("bundle-windows") => bundle::windows()?,
         Some("gen-form-fixture") => {
             let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../test-files/form-sample.pdf");
             write_form_fixture(&path)?;
@@ -13,8 +17,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         _ => {
             eprintln!("Usage: cargo run -p xtask -- icons");
+            eprintln!("Usage: cargo run -p xtask -- bundle-mac");
+            eprintln!("Usage: cargo run -p xtask -- bundle-windows");
             eprintln!("Usage: cargo run -p xtask -- gen-form-fixture");
-            eprintln!("Release staging is implemented with the packaging milestone.");
         }
     }
     Ok(())
