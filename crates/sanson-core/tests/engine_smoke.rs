@@ -9,9 +9,10 @@ use sanson_core::geometry::UiRect;
 use sanson_core::{
     Engine, FieldValue, FormFieldKind, PdfError, parse_page_range,
     tools::{
-        ImageFormat as PdfImageFormat, ImagesToPdfOptions, PageFit, ProtectOptions,
-        ProtectPermissions, SplitMode, images_to_pdf, pdf_to_images, protect_pdf, split_pdf,
-        unlock_pdf,
+        CropMargins, ImageFormat as PdfImageFormat, ImagesToPdfOptions, PageFit, PageNumberOptions,
+        PageNumberPosition, ProtectOptions, ProtectPermissions, SplitMode, WatermarkOptions,
+        add_page_numbers, add_text_watermark, crop_pdf, images_to_pdf, pdf_to_images, protect_pdf,
+        split_pdf, unlock_pdf,
     },
 };
 
@@ -634,6 +635,170 @@ fn protection_uses_aes_256_revision_6_and_unlocks_only_with_the_password() {
     assert!(!unlocked.encrypted);
     block_on(engine.close(protected.id)).expect("protected PDF should close");
     block_on(engine.close(unlocked.id)).expect("unlocked PDF should close");
+}
+
+#[test]
+fn layout_tools_number_watermark_and_crop_rotated_pages() {
+    let _pdfium_guard = lock_pdfium();
+    let directory = tempfile::tempdir().expect("temporary test directory should be created");
+    let source_path = directory.path().join("layout-source.pdf");
+    let numbered_path = directory.path().join("numbered.pdf");
+    let watermarked_path = directory.path().join("watermarked.pdf");
+    let cropped_path = directory.path().join("cropped.pdf");
+    write_test_pdf(&source_path, &[(612, 792); 2]);
+
+    let mut source =
+        lopdf::Document::load(&source_path).expect("layout source should be parseable");
+    let second_page = source
+        .get_pages()
+        .get(&2)
+        .copied()
+        .expect("second page should exist");
+    let second_page_dictionary = source
+        .get_object_mut(second_page)
+        .and_then(lopdf::Object::as_dict_mut)
+        .expect("second page should be a dictionary");
+    second_page_dictionary.set("Rotate", lopdf::Object::Integer(90));
+    second_page_dictionary.set(
+        "CropBox",
+        lopdf::Object::Array(vec![
+            lopdf::Object::Integer(10),
+            lopdf::Object::Integer(20),
+            lopdf::Object::Integer(602),
+            lopdf::Object::Integer(772),
+        ]),
+    );
+    source
+        .save(&source_path)
+        .expect("rotated source fixture should save");
+
+    add_page_numbers(
+        &source_path,
+        &numbered_path,
+        &PageNumberOptions {
+            format: "Page {page} / {total}".to_owned(),
+            font_size: 12.0,
+            margin: 24.0,
+            position: PageNumberPosition::BottomRight,
+        },
+    )
+    .expect("page numbers should be added to both pages");
+    let numbered = lopdf::Document::load(&numbered_path).expect("numbered PDF should be parseable");
+    let numbered_pages = numbered.get_pages();
+    for (number, page_id) in numbered_pages {
+        let page_content = numbered.get_page_content(page_id);
+        let content = String::from_utf8_lossy(&page_content);
+        assert!(content.contains(&format!("(Page {number} / 2) Tj")));
+        assert!(content.contains("/SansonHelvetica"));
+    }
+
+    add_text_watermark(
+        &numbered_path,
+        &watermarked_path,
+        &WatermarkOptions {
+            text: "CONFIDENTIAL".to_owned(),
+            font_size: 36.0,
+            opacity: 0.25,
+            rotation_degrees: -30.0,
+        },
+    )
+    .expect("watermark should be added to numbered pages");
+    let watermarked =
+        lopdf::Document::load(&watermarked_path).expect("watermarked PDF should be parseable");
+    let watermarked_pages = watermarked.get_pages();
+    for page_id in watermarked_pages.values() {
+        let page_content = watermarked.get_page_content(*page_id);
+        let content = String::from_utf8_lossy(&page_content);
+        assert!(content.contains("(CONFIDENTIAL) Tj"));
+        assert!(content.contains("/SansonOpacity gs"));
+        let resources = watermarked
+            .get_dictionary(*page_id)
+            .expect("page should have direct resources");
+        let resources = resources
+            .get(b"Resources")
+            .expect("page should contain resources")
+            .as_dict()
+            .expect("resources should be a dictionary");
+        let graphics = resources
+            .get(b"ExtGState")
+            .expect("watermark should include graphics state")
+            .as_dict()
+            .expect("graphics states should be a dictionary");
+        let opacity = graphics
+            .get(b"SansonOpacity")
+            .expect("watermark graphics state should be named");
+        let opacity = watermarked
+            .get_object(
+                opacity
+                    .as_reference()
+                    .expect("graphics state should be indirect"),
+            )
+            .expect("graphics state object should exist")
+            .as_dict()
+            .expect("graphics state object should be a dictionary");
+        assert_eq!(
+            opacity
+                .get(b"ca")
+                .expect("fill alpha should exist")
+                .as_float()
+                .unwrap(),
+            0.25
+        );
+    }
+
+    crop_pdf(
+        &watermarked_path,
+        &cropped_path,
+        CropMargins {
+            left: 12.0,
+            top: 20.0,
+            right: 30.0,
+            bottom: 40.0,
+        },
+    )
+    .expect("CropBox margins should be set for rotated and unrotated pages");
+    let cropped = lopdf::Document::load(&cropped_path).expect("cropped PDF should be parseable");
+    for (number, page_id) in cropped.get_pages() {
+        let page = cropped
+            .get_dictionary(page_id)
+            .expect("cropped page should be a dictionary");
+        let crop_box: Vec<f32> = page
+            .get(b"CropBox")
+            .expect("crop operation should add a CropBox")
+            .as_array()
+            .expect("CropBox should be an array")
+            .iter()
+            .map(|value| {
+                value
+                    .as_float()
+                    .expect("CropBox coordinate should be numeric")
+            })
+            .collect();
+        if number == 1 {
+            assert_eq!(crop_box, [12.0, 40.0, 582.0, 772.0]);
+        } else {
+            assert_eq!(crop_box, [30.0, 32.0, 562.0, 742.0]);
+        }
+        let media_box = page
+            .get(b"MediaBox")
+            .expect("crop operation should preserve MediaBox")
+            .as_array()
+            .expect("MediaBox should be an array");
+        assert_eq!(
+            media_box[2]
+                .as_float()
+                .expect("MediaBox width should be numeric"),
+            612.0
+        );
+    }
+
+    let engine = test_engine();
+    let meta = block_on(engine.open(cropped_path, None)).expect("cropped PDF should open");
+    assert_eq!(meta.page_count, 2);
+    let rotated_bitmap =
+        block_on(engine.render_page(meta.id, 1, 0.5)).expect("rotated crop should render");
+    assert_eq!((rotated_bitmap.width, rotated_bitmap.height), (355, 266));
+    block_on(engine.close(meta.id)).expect("cropped PDF should close");
 }
 
 fn write_test_pdf(path: &std::path::Path, page_sizes: &[(u32, u32)]) {
