@@ -1,4 +1,11 @@
-use std::path::PathBuf;
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use crossbeam_channel::Sender;
 use futures::channel::oneshot;
@@ -6,6 +13,13 @@ use futures::channel::oneshot;
 use crate::{PdfError, worker::Command};
 
 pub type DocId = u64;
+type RenderVersions = HashMap<(DocId, u32, RenderKind), u64>;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum RenderKind {
+    Page,
+    Thumbnail,
+}
 
 #[derive(Clone, Debug)]
 pub struct DocMeta {
@@ -33,6 +47,47 @@ pub struct Bitmap {
 #[derive(Clone)]
 pub struct Engine {
     tx: Sender<Command>,
+    render_versions: Arc<Mutex<RenderVersions>>,
+    next_render_version: Arc<AtomicU64>,
+}
+
+/// Cancellation token for a queued or in-progress page render.
+#[derive(Clone, Debug)]
+pub struct RenderTicket {
+    doc: DocId,
+    page: u32,
+    kind: RenderKind,
+    version: u64,
+    versions: Arc<Mutex<RenderVersions>>,
+}
+
+impl RenderTicket {
+    pub fn id(&self) -> u64 {
+        self.version
+    }
+
+    pub(crate) fn is_current(&self) -> bool {
+        self.versions
+            .lock()
+            .map(|versions| versions.get(&(self.doc, self.page, self.kind)) == Some(&self.version))
+            .unwrap_or(false)
+    }
+
+    fn finish(&self) {
+        if let Ok(mut versions) = self.versions.lock()
+            && versions.get(&(self.doc, self.page, self.kind)) == Some(&self.version)
+        {
+            versions.remove(&(self.doc, self.page, self.kind));
+        }
+    }
+
+    pub fn cancel(&self) {
+        if let Ok(mut versions) = self.versions.lock()
+            && versions.get(&(self.doc, self.page, self.kind)) == Some(&self.version)
+        {
+            versions.remove(&(self.doc, self.page, self.kind));
+        }
+    }
 }
 
 impl Engine {
@@ -40,6 +95,8 @@ impl Engine {
     pub fn start() -> Result<Self, PdfError> {
         Ok(Self {
             tx: crate::worker::start_worker()?,
+            render_versions: Arc::new(Mutex::new(HashMap::new())),
+            next_render_version: Arc::new(AtomicU64::new(1)),
         })
     }
 
@@ -62,13 +119,105 @@ impl Engine {
                 doc,
                 page,
                 scale,
+                ticket: None,
                 reply,
             })
             .map_err(|_| PdfError::WorkerStopped)?;
-        response.await.map_err(|_| PdfError::WorkerStopped)?
+        response
+            .await
+            .map_err(|_| PdfError::WorkerStopped)??
+            .ok_or(PdfError::RenderCancelled)
+    }
+
+    /// Starts a cancellable render request. If a newer ticket is issued for the
+    /// same page, or this ticket is cancelled, the worker skips it when possible.
+    pub fn begin_render(&self, doc: DocId, page: u32) -> RenderTicket {
+        self.begin_ticket(doc, page, RenderKind::Page)
+    }
+
+    pub fn begin_thumbnail(&self, doc: DocId, page: u32) -> RenderTicket {
+        self.begin_ticket(doc, page, RenderKind::Thumbnail)
+    }
+
+    fn begin_ticket(&self, doc: DocId, page: u32, kind: RenderKind) -> RenderTicket {
+        let mut versions = self
+            .render_versions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let version = self.next_render_version.fetch_add(1, Ordering::Relaxed);
+        versions.insert((doc, page, kind), version);
+        RenderTicket {
+            doc,
+            page,
+            kind,
+            version,
+            versions: self.render_versions.clone(),
+        }
+    }
+
+    pub async fn render_page_with_ticket(
+        &self,
+        ticket: RenderTicket,
+        scale: f32,
+    ) -> Result<Option<Bitmap>, PdfError> {
+        let completed_ticket = ticket.clone();
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::RenderPage {
+                doc: ticket.doc,
+                page: ticket.page,
+                scale,
+                ticket: Some(ticket),
+                reply,
+            })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        let result = response.await.map_err(|_| PdfError::WorkerStopped)?;
+        completed_ticket.finish();
+        result
+    }
+
+    pub async fn thumbnail(&self, doc: DocId, page: u32, max_px: u32) -> Result<Bitmap, PdfError> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::Thumbnail {
+                doc,
+                page,
+                max_px,
+                ticket: None,
+                reply,
+            })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        response
+            .await
+            .map_err(|_| PdfError::WorkerStopped)??
+            .ok_or(PdfError::RenderCancelled)
+    }
+
+    pub async fn thumbnail_with_ticket(
+        &self,
+        ticket: RenderTicket,
+        max_px: u32,
+    ) -> Result<Option<Bitmap>, PdfError> {
+        let completed_ticket = ticket.clone();
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::Thumbnail {
+                doc: ticket.doc,
+                page: ticket.page,
+                max_px,
+                ticket: Some(ticket),
+                reply,
+            })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        let result = response.await.map_err(|_| PdfError::WorkerStopped)?;
+        completed_ticket.finish();
+        result
     }
 
     pub async fn close(&self, doc: DocId) -> Result<(), PdfError> {
+        if let Ok(mut versions) = self.render_versions.lock() {
+            versions.retain(|(version_doc, _, _), _| *version_doc != doc);
+        }
         let (reply, response) = oneshot::channel();
         self.tx
             .send(Command::Close { doc, reply })

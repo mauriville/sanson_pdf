@@ -6,6 +6,8 @@ pub enum PdfError {
     PdfiumUnavailable(String),
     #[error("PDFium error: {0}")]
     Pdfium(String),
+    #[error("the PDF requires a password")]
+    PasswordRequired,
     #[error("PDFium worker could not be started: {0}")]
     WorkerStart(String),
     #[error("PDFium worker has stopped")]
@@ -16,4 +18,8 @@ pub enum PdfError {
     PageOutOfBounds { page: u32, page_count: u32 },
     #[error("render scale must be finite and greater than zero")]
     InvalidScale,
+    #[error("thumbnail size must be greater than zero")]
+    InvalidThumbnailSize,
+    #[error("the render request was cancelled")]
+    RenderCancelled,
 }

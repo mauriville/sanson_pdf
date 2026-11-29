@@ -6,5 +6,5 @@ pub mod geometry;
 mod loader;
 mod worker;
 
-pub use engine::{Bitmap, DocId, DocMeta, Engine, PageSize};
+pub use engine::{Bitmap, DocId, DocMeta, Engine, PageSize, RenderTicket};
 pub use error::PdfError;

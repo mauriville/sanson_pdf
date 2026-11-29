@@ -51,6 +51,19 @@ cargo test --workspace
 CI runs the checks on Windows and macOS. Please also run the application on both platforms
 for each milestone; the agent's development host is Windows.
 
+## Viewer (M1)
+
+The viewer continuously scrolls through virtualized PDF pages. It renders nearby pages at
+screen resolution, uses compact thumbnails while full pages load, and evicts page textures
+outside the viewport. The left sidebar provides page thumbnails and recently opened files.
+
+- Open with the file picker, a command-line path, or drag a PDF into the window.
+- Zoom with the toolbar, Ctrl/⌘ + mouse wheel, trackpad pinch, or Ctrl/⌘ + `+` / `-`.
+- Ctrl/⌘ + `0` resets zoom; Ctrl/⌘ + `1` fits width; Ctrl/⌘ + `2` fits the page.
+- Password-protected documents prompt for a password. Passwords are not stored.
+- `test-files/multipage-220.pdf` is a small synthetic long-document fixture used by the
+  core smoke test.
+
 ## Glass screenshots
 
 Windows 11 M0 capture:

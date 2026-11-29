@@ -6,8 +6,11 @@ license.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
+directories = "6.0.0"
 gpui-kit = { git = "https://github.com/longbridge/gpui-kit", rev = "1c59d661e04f95ffa6afa7f751675118689bec63", version = "0.11.0" }
 image = "0.25.10"
 sanson-core = { path = "../sanson-core" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"

@@ -1,6 +1,4 @@
-mod glass;
 mod theme;
-mod viewer;
 mod workspace;
 
 use std::path::PathBuf;
@@ -33,8 +31,8 @@ fn main() {
                 options.window_background = WindowBackgroundAppearance::Blurred;
             }
 
-            if let Err(error) = gpui_kit::open_window(options, cx, move |_, cx| {
-                cx.new(move |cx| Workspace::new(engine, pdfium_error, initial_path, cx))
+            if let Err(error) = gpui_kit::open_window(options, cx, move |window, cx| {
+                cx.new(move |cx| Workspace::new(window, engine, pdfium_error, initial_path, cx))
             }) {
                 tracing::error!(%error, "could not open Sanson PDF window");
             }
