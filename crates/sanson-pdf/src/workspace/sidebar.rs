@@ -57,8 +57,14 @@ pub(super) fn thumbnail_row(
                 .gap_2()
                 .p_1()
                 .rounded(px(8.0))
+                .border_1()
+                .border_color(if selected {
+                    theme::accent()
+                } else {
+                    gpui_kit::hsla(0.0, 0.0, 0.0, 0.0)
+                })
                 .bg(if selected {
-                    gpui_kit::hsla(212.0, 0.72, 0.54, 0.22)
+                    theme::selection()
                 } else {
                     gpui_kit::hsla(0.0, 0.0, 0.0, 0.0)
                 })
@@ -123,17 +129,18 @@ pub(super) fn render(workspace: &mut Workspace, cx: &mut Context<Workspace>) -> 
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.display().to_string());
             sidebar = sidebar.child(
-                Button::new(format!(
-                    "recent-{}",
-                    workspace
-                        .recent_files
-                        .iter()
-                        .position(|recent| recent == &path)
-                        .unwrap_or(0)
-                ))
-                .ghost()
+                ui::secondary_button(
+                    format!(
+                        "recent-{}",
+                        workspace
+                            .recent_files
+                            .iter()
+                            .position(|recent| recent == &path)
+                            .unwrap_or(0)
+                    ),
+                    label,
+                )
                 .w_full()
-                .label(label)
                 .on_click(cx.listener(move |workspace, _, _, cx| {
                     workspace.load_path(path.clone(), cx);
                 })),

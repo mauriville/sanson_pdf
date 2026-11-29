@@ -21,11 +21,15 @@ use gpui_kit::{
         input::{Input, InputState, Textarea, TextareaState},
         label::Label,
         notification::Notification,
+        theme::{Theme, ThemeMode},
         v_flex, v_virtual_list,
     },
     div, img, px, size,
 };
-use image::{Frame, ImageBuffer, Rgba};
+use image::{
+    Frame, ImageBuffer, Rgba,
+    imageops::{self, FilterType},
+};
 use sanson_core::{
     Bitmap, DocId, DocMeta, Engine, FieldId, FieldValue, FormField, FormFieldKind, PdfError,
     RenderTicket, geometry::UiRect,
@@ -36,6 +40,7 @@ mod dialogs;
 mod form_overlay;
 mod sidebar;
 mod tools;
+mod ui;
 mod viewer;
 
 use crate::theme;
@@ -53,6 +58,7 @@ const MAX_ZOOM: f32 = 4.0;
 
 struct CachedImage {
     image: Arc<RenderImage>,
+    frosted_image: Option<Arc<RenderImage>>,
     scale_bucket: u32,
     last_used: u64,
 }
@@ -65,6 +71,7 @@ enum FormInput {
 
 struct PageRowLayout {
     page: usize,
+    row_width: f32,
     width: f32,
     height: f32,
     scale_bucket: u32,
@@ -86,6 +93,23 @@ struct SignaturePlacement {
 
 #[derive(Serialize, Deserialize, Default)]
 struct RecentFiles(Vec<PathBuf>);
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum AppearancePreference {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct AppSettings {
+    #[serde(default)]
+    appearance: AppearancePreference,
+    #[serde(default)]
+    reduce_transparency: bool,
+}
 
 pub struct Workspace {
     engine: Option<Engine>,
@@ -130,6 +154,8 @@ pub struct Workspace {
     tool_password_action: Option<tools::ToolPasswordAction>,
     active_dialog: Option<WorkspaceDialog>,
     pending_action: Option<PendingAction>,
+    appearance_preference: AppearancePreference,
+    reduce_transparency: bool,
     status: String,
     pdfium_error: Option<String>,
     open_generation: u64,
@@ -143,6 +169,7 @@ impl Workspace {
         initial_path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let settings = read_app_settings();
         let password_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("PDF password")
@@ -203,16 +230,68 @@ impl Workspace {
             tool_password_action: None,
             active_dialog: None,
             pending_action: None,
+            appearance_preference: settings.appearance,
+            reduce_transparency: settings.reduce_transparency,
             status,
             pdfium_error,
             open_generation: 0,
         };
+
+        workspace.apply_appearance(window, cx);
+        cx.observe_window_appearance(window, |workspace, window, cx| {
+            if workspace.appearance_preference == AppearancePreference::System {
+                workspace.apply_appearance(window, cx);
+            }
+        })
+        .detach();
 
         if let Some(path) = initial_path {
             workspace.load_path(path, cx);
         }
 
         workspace
+    }
+
+    fn apply_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mode = match self.appearance_preference {
+            AppearancePreference::System => window.appearance().into(),
+            AppearancePreference::Light => ThemeMode::Light,
+            AppearancePreference::Dark => ThemeMode::Dark,
+        };
+        theme::set_appearance(mode.is_dark(), self.reduce_transparency);
+        Theme::change(mode, None, cx);
+    }
+
+    fn update_settings(&self) {
+        let settings = AppSettings {
+            appearance: self.appearance_preference,
+            reduce_transparency: self.reduce_transparency,
+        };
+        write_app_settings(&settings);
+    }
+
+    fn set_appearance(
+        &mut self,
+        appearance: AppearancePreference,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.appearance_preference = appearance;
+        self.apply_appearance(window, cx);
+        self.update_settings();
+        cx.notify();
+    }
+
+    fn set_reduce_transparency(
+        &mut self,
+        reduce_transparency: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reduce_transparency = reduce_transparency;
+        self.apply_appearance(window, cx);
+        self.update_settings();
+        cx.notify();
     }
 
     fn load_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -1026,7 +1105,7 @@ impl Workspace {
             let result = engine.render_page_with_ticket(ticket, scale).await;
             let result = match result {
                 Ok(Some(bitmap)) => match cx
-                    .background_spawn(async move { make_render_image(bitmap) })
+                    .background_spawn(async move { make_render_images(bitmap) })
                     .await
                 {
                     Ok(image) => Ok(image),
@@ -1056,17 +1135,18 @@ impl Workspace {
                 }
                 workspace.pending_pages.remove(&page);
                 match result {
-                    Ok(image) if workspace.current_doc == Some(doc) => {
+                    Ok((image, frosted_image)) if workspace.current_doc == Some(doc) => {
                         workspace.next_image_use = workspace.next_image_use.wrapping_add(1);
                         if let Some(previous) = workspace.page_images.insert(
                             page,
                             CachedImage {
                                 image,
+                                frosted_image: Some(frosted_image),
                                 scale_bucket,
                                 last_used: workspace.next_image_use,
                             },
                         ) {
-                            workspace.retired_images.push(previous.image);
+                            workspace.retire_cached_image(previous);
                         }
                         workspace.failed_pages.remove(&(page, scale_bucket));
                         workspace.evict_page_images();
@@ -1137,6 +1217,7 @@ impl Workspace {
                                 page,
                                 CachedImage {
                                     image,
+                                    frosted_image: None,
                                     scale_bucket: 0,
                                     last_used: workspace.next_image_use,
                                 },
@@ -1204,8 +1285,15 @@ impl Workspace {
                 .map(|(page, _)| *page);
             let Some(page) = candidate else { break };
             if let Some(cached) = self.page_images.remove(&page) {
-                self.retired_images.push(cached.image);
+                self.retire_cached_image(cached);
             }
+        }
+    }
+
+    fn retire_cached_image(&mut self, cached: CachedImage) {
+        self.retired_images.push(cached.image);
+        if let Some(frosted_image) = cached.frosted_image {
+            self.retired_images.push(frosted_image);
         }
     }
 
@@ -1218,7 +1306,7 @@ impl Workspace {
                 .map(|(page, _)| *page);
             let Some(page) = candidate else { break };
             if let Some(cached) = self.thumbnail_images.remove(&page) {
-                self.retired_images.push(cached.image);
+                self.retire_cached_image(cached);
             }
         }
     }
@@ -1233,10 +1321,14 @@ impl Workspace {
         self.failed_thumbnails.clear();
         for (_, cached) in self.page_images.drain() {
             self.retired_images.push(cached.image);
+            if let Some(frosted_image) = cached.frosted_image {
+                self.retired_images.push(frosted_image);
+            }
         }
         for (_, cached) in self.thumbnail_images.drain() {
             self.retired_images.push(cached.image);
         }
+        self.page_origins.clear();
         self.failed_pages.clear();
     }
 
@@ -1248,11 +1340,12 @@ impl Workspace {
             ticket.cancel();
         }
         if let Some(cached) = self.page_images.remove(&page) {
-            self.retired_images.push(cached.image);
+            self.retire_cached_image(cached);
         }
         if let Some(cached) = self.thumbnail_images.remove(&page) {
-            self.retired_images.push(cached.image);
+            self.retire_cached_image(cached);
         }
+        self.page_origins.remove(&page);
         self.failed_thumbnails.remove(&page);
         self.failed_pages
             .retain(|(failed_page, _), _| *failed_page != page);
@@ -1266,6 +1359,7 @@ impl Workspace {
     ) -> Div {
         let PageRowLayout {
             page,
+            row_width,
             width,
             height,
             scale_bucket,
@@ -1390,7 +1484,7 @@ impl Workspace {
                 }),
             );
         div()
-            .w_full()
+            .w(px(row_width))
             .h(px(row_height))
             .flex()
             .items_center()
@@ -2116,6 +2210,19 @@ fn make_render_image(bitmap: Bitmap) -> Result<Arc<RenderImage>, String> {
     Ok(Arc::new(RenderImage::new(vec![Frame::new(image)])))
 }
 
+fn make_render_images(bitmap: Bitmap) -> Result<(Arc<RenderImage>, Arc<RenderImage>), String> {
+    let image = ImageBuffer::<Rgba<u8>, _>::from_raw(bitmap.width, bitmap.height, bitmap.pixels)
+        .ok_or_else(|| "PDFium returned an invalid page bitmap.".to_owned())?;
+    let width = (image.width() / 6).max(1);
+    let height = (image.height() / 6).max(1);
+    let downscaled = imageops::resize(&image, width, height, FilterType::Triangle);
+    let blurred = imageops::blur(&downscaled, 1.5);
+    Ok((
+        Arc::new(RenderImage::new(vec![Frame::new(image)])),
+        Arc::new(RenderImage::new(vec![Frame::new(blurred)])),
+    ))
+}
+
 fn make_signature_checkerboard() -> Arc<RenderImage> {
     let image = ImageBuffer::from_fn(128, 128, |x, y| {
         if (x / 16 + y / 16) % 2 == 0 {
@@ -2138,6 +2245,37 @@ fn fitted_thumbnail_size(width: f32, height: f32) -> (f32, f32) {
 fn recent_file_path() -> Option<PathBuf> {
     ProjectDirs::from("com", "Sanson", "SansonPDF")
         .map(|dirs| dirs.data_local_dir().join("recent.json"))
+}
+
+fn app_settings_path() -> Option<PathBuf> {
+    ProjectDirs::from("com", "Sanson", "SansonPDF")
+        .map(|dirs| dirs.data_local_dir().join("settings.json"))
+}
+
+fn read_app_settings() -> AppSettings {
+    let Some(path) = app_settings_path() else {
+        return AppSettings::default();
+    };
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn write_app_settings(settings: &AppSettings) {
+    let Some(path) = app_settings_path() else {
+        return;
+    };
+    let Some(directory) = path.parent() else {
+        return;
+    };
+    if fs::create_dir_all(directory).is_err() {
+        return;
+    }
+    let Ok(bytes) = serde_json::to_vec_pretty(settings) else {
+        return;
+    };
+    let _ = fs::write(path, bytes);
 }
 
 fn signature_directory() -> Option<PathBuf> {
@@ -2220,45 +2358,34 @@ fn write_recent_files(paths: &[PathBuf]) {
 }
 
 impl Workspace {
+    fn frosted_pages(&self) -> Vec<crate::glass::BackdropPage> {
+        let Some(document) = self.document.as_ref() else {
+            return Vec::new();
+        };
+        self.page_images
+            .iter()
+            .filter_map(|(page, cached)| {
+                let image = cached.frosted_image.as_ref()?;
+                let (x, y) = *self.page_origins.get(page)?;
+                let page_size = document.page_sizes.get(*page as usize)?;
+                Some(crate::glass::BackdropPage {
+                    origin: (x, y),
+                    size: (
+                        page_size.width_pt * self.zoom,
+                        page_size.height_pt * self.zoom,
+                    ),
+                    image: image.clone(),
+                })
+            })
+            .collect()
+    }
+
+    fn frosted_panel(&self, content: impl IntoElement, radius: f32) -> Div {
+        crate::glass::frosted_panel(content, radius, self.frosted_pages())
+    }
+
     #[inline(never)]
     fn render_primary_toolbar(&mut self, cx: &mut Context<Self>) -> Div {
-        let open_button = Button::new("open-pdf")
-            .label("Open PDF")
-            .on_click(cx.listener(|workspace, _, window, cx| workspace.open_dialog(window, cx)));
-        let zoom_out = Button::new("zoom-out")
-            .label("−")
-            .on_click(cx.listener(|workspace, _, _, cx| workspace.zoom_by(1.0 / 1.1, cx)));
-        let zoom_in = Button::new("zoom-in")
-            .label("+")
-            .on_click(cx.listener(|workspace, _, _, cx| workspace.zoom_by(1.1, cx)));
-        let zoom_panel = crate::glass::panel(
-            Button::new("zoom-reset")
-                .ghost()
-                .w_full()
-                .h_full()
-                .text_color(theme::glass_text())
-                .label(format!("{:.0}%", self.zoom * 100.0))
-                .on_click(cx.listener(|workspace, _, _, cx| workspace.set_zoom(1.0, cx))),
-            theme::GLASS_PANEL_RADIUS,
-        )
-        .w(px(theme::GLASS_PANEL_WIDTH))
-        .h(px(theme::GLASS_PANEL_HEIGHT));
-        let fit_width = Button::new("fit-width")
-            .ghost()
-            .label("Fit width")
-            .on_click(cx.listener(|workspace, _, window, cx| {
-                if let Some(zoom) = workspace.fit_zoom(window, false) {
-                    workspace.set_zoom(zoom, cx);
-                }
-            }));
-        let fit_page = Button::new("fit-page")
-            .ghost()
-            .label("Fit page")
-            .on_click(cx.listener(|workspace, _, window, cx| {
-                if let Some(zoom) = workspace.fit_zoom(window, true) {
-                    workspace.set_zoom(zoom, cx);
-                }
-            }));
         let page_indicator = self.document.as_ref().map(|document| {
             let page = self
                 .page_scroll
@@ -2268,191 +2395,282 @@ impl Workspace {
             format!("{page} / {}", document.page_count)
         });
 
-        let mut toolbar = h_flex()
-            .w_full()
-            .h(px(48.0))
-            .items_center()
-            .gap_2()
-            .px_3()
-            .bg(theme::chrome_tint())
-            .child(open_button)
-            .child(zoom_out)
-            .child(zoom_panel)
-            .child(zoom_in)
-            .child(fit_width)
-            .child(fit_page)
-            .child(
-                div()
-                    .ml_2()
-                    .text_xs()
-                    .text_color(theme::secondary_text())
-                    .child(self.status.clone()),
-            );
+        let mut toolbar = h_flex().items_center().gap_1().p_1().child(
+            ui::toolbar_button(
+                "open-pdf",
+                "Open PDF",
+                gpui_kit::assets::IconName::FolderOpen,
+            )
+            .on_click(cx.listener(|workspace, _, window, cx| workspace.open_dialog(window, cx))),
+        );
+        if self.document.is_some() {
+            toolbar =
+                toolbar
+                    .child(
+                        ui::toolbar_button("save-pdf", "Save", gpui_kit::assets::IconName::Save)
+                            .on_click(cx.listener(|workspace, _, window, cx| {
+                                workspace.save_current(window, cx)
+                            })),
+                    )
+                    .child(
+                        ui::toolbar_button(
+                            "save-pdf-as",
+                            "Save As",
+                            gpui_kit::assets::IconName::FilePlus,
+                        )
+                        .on_click(cx.listener(
+                            |workspace, _, window, cx| workspace.save_as(window, false, cx),
+                        )),
+                    );
+        }
         if let Some(indicator) = page_indicator {
             toolbar = toolbar.child(
                 div()
-                    .ml_auto()
+                    .ml_2()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(theme::BUTTON_RADIUS))
+                    .bg(theme::selection())
                     .text_sm()
                     .text_color(theme::secondary_text())
                     .child(indicator),
             );
         }
-        toolbar
+        self.frosted_panel(toolbar, theme::PANEL_RADIUS)
     }
 
     #[inline(never)]
     fn render_operations_toolbar(&mut self, cx: &mut Context<Self>) -> Div {
-        let mut operations_toolbar = h_flex()
-            .w_full()
-            .h(px(42.0))
-            .items_center()
-            .gap_1()
-            .px_2()
-            .bg(theme::chrome_tint());
+        let mut operations_toolbar = h_flex().items_center().gap_1().p_1();
         if self.document.is_some() {
-            operations_toolbar =
-                operations_toolbar
-                    .child(
-                        div()
-                            .mr_1()
-                            .text_xs()
-                            .text_color(theme::secondary_text())
-                            .child(format!("{} selected", self.selected_pages.len())),
+            operations_toolbar = operations_toolbar
+                .child(
+                    div()
+                        .mr_1()
+                        .text_xs()
+                        .text_color(theme::secondary_text())
+                        .child(format!("{} selected", self.selected_pages.len())),
+                )
+                .child(
+                    ui::icon_button(
+                        "delete-pages",
+                        "Delete pages",
+                        gpui_kit::assets::IconName::Trash,
                     )
-                    .child(
-                        Button::new("delete-pages")
-                            .ghost()
-                            .label("Delete")
-                            .on_click(cx.listener(|workspace, _, window, cx| {
-                                workspace.delete_selected_pages(window.window_handle(), cx)
-                            })),
+                    .on_click(cx.listener(|workspace, _, window, cx| {
+                        workspace.delete_selected_pages(window.window_handle(), cx)
+                    })),
+                )
+                .child(
+                    ui::icon_button(
+                        "rotate-left",
+                        "Rotate left",
+                        gpui_kit::assets::IconName::RotateCcw,
                     )
-                    .child(
-                        Button::new("rotate-left")
-                            .ghost()
-                            .label("↶")
-                            .on_click(cx.listener(|workspace, _, window, cx| {
-                                workspace.rotate_selected_pages(-90, window.window_handle(), cx)
-                            })),
+                    .on_click(cx.listener(|workspace, _, window, cx| {
+                        workspace.rotate_selected_pages(-90, window.window_handle(), cx)
+                    })),
+                )
+                .child(
+                    ui::icon_button(
+                        "rotate-right",
+                        "Rotate right",
+                        gpui_kit::assets::IconName::RotateCw,
                     )
-                    .child(
-                        Button::new("rotate-right")
-                            .ghost()
-                            .label("↷")
-                            .on_click(cx.listener(|workspace, _, window, cx| {
-                                workspace.rotate_selected_pages(90, window.window_handle(), cx)
-                            })),
+                    .on_click(cx.listener(|workspace, _, window, cx| {
+                        workspace.rotate_selected_pages(90, window.window_handle(), cx)
+                    })),
+                )
+                .child(
+                    ui::toolbar_button(
+                        "extract-pages",
+                        "Extract",
+                        gpui_kit::assets::IconName::Scissors,
                     )
-                    .child(
-                        Button::new("extract-pages")
-                            .ghost()
-                            .label("Extract…")
-                            .on_click(
-                                cx.listener(|workspace, _, _, cx| {
-                                    workspace.open_extract_dialog(cx)
-                                }),
-                            ),
+                    .on_click(cx.listener(|workspace, _, _, cx| workspace.open_extract_dialog(cx))),
+                )
+                .child(
+                    ui::toolbar_button("merge-pdf", "Merge", gpui_kit::assets::IconName::Combine)
+                        .on_click(
+                            cx.listener(|workspace, _, _, cx| workspace.open_merge_dialog(cx)),
+                        ),
+                )
+                .child(
+                    ui::toolbar_button(
+                        "sign-document",
+                        "Sign",
+                        gpui_kit::assets::IconName::Signature,
                     )
-                    .child(Button::new("merge-pdf").ghost().label("Merge…").on_click(
-                        cx.listener(|workspace, _, _, cx| workspace.open_merge_dialog(cx)),
-                    ))
-                    .child(Button::new("save-pdf").ghost().label("Save").on_click(
-                        cx.listener(|workspace, _, window, cx| workspace.save_current(window, cx)),
-                    ))
-                    .child(
-                        Button::new("save-pdf-as")
-                            .ghost()
-                            .label("Save As…")
-                            .on_click(cx.listener(|workspace, _, window, cx| {
-                                workspace.save_as(window, false, cx)
-                            })),
-                    )
-                    .child(Button::new("pdf-tools").ghost().label("Tools…").on_click(
-                        cx.listener(|workspace, _, _, cx| workspace.open_tools_dialog(cx)),
-                    ))
-                    .child(
-                        Button::new("import-signature")
-                            .ghost()
-                            .label("Import signature…")
-                            .on_click(cx.listener(|workspace, _, _, cx| {
-                                workspace.import_signature(false, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("import-signature-remove-white")
-                            .ghost()
-                            .label("Remove white…")
-                            .on_click(cx.listener(|workspace, _, _, cx| {
-                                workspace.import_signature(true, cx)
-                            })),
-                    );
-            for (index, path) in self.signatures.clone().into_iter().enumerate() {
-                let label = path
-                    .file_stem()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| format!("Signature {}", index + 1));
-                let selected_path = path.clone();
-                operations_toolbar = operations_toolbar.child(
-                    Button::new(format!("saved-signature-{index}"))
-                        .ghost()
-                        .label(label)
-                        .on_click(cx.listener(move |workspace, _, _, cx| {
-                            workspace.choose_saved_signature(selected_path.clone(), cx)
-                        })),
+                    .on_click(cx.listener(|workspace, _, _, cx| {
+                        workspace.active_dialog = Some(WorkspaceDialog::Signatures);
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    ui::toolbar_button("pdf-tools", "Tools", gpui_kit::assets::IconName::Wrench)
+                        .on_click(
+                            cx.listener(|workspace, _, _, cx| workspace.open_tools_dialog(cx)),
+                        ),
                 );
-            }
             if !self.form_fields.is_empty() {
                 operations_toolbar = operations_toolbar.child(
-                    Button::new("flatten-forms")
-                        .ghost()
-                        .label("Flatten Forms")
-                        .on_click(cx.listener(|workspace, _, window, cx| {
-                            let Some((engine, doc)) =
-                                workspace.engine.clone().zip(workspace.current_doc)
-                            else {
-                                return;
-                            };
-                            let edits = workspace.pending_form_edits();
-                            let edit_engine = engine.clone();
-                            let operation_engine = engine.clone();
-                            workspace.start_page_mutation(
-                                async move {
-                                    apply_form_edits(&edit_engine, doc, edits).await?;
-                                    operation_engine.flatten_forms(doc).await
-                                },
-                                "Flattening form fields…",
-                                window.window_handle(),
-                                engine,
-                                doc,
-                                cx,
-                            );
-                        })),
+                    ui::toolbar_button(
+                        "flatten-forms",
+                        "Flatten",
+                        gpui_kit::assets::IconName::Layers,
+                    )
+                    .on_click(cx.listener(|workspace, _, window, cx| {
+                        let Some((engine, doc)) =
+                            workspace.engine.clone().zip(workspace.current_doc)
+                        else {
+                            return;
+                        };
+                        let edits = workspace.pending_form_edits();
+                        let edit_engine = engine.clone();
+                        let operation_engine = engine.clone();
+                        workspace.start_page_mutation(
+                            async move {
+                                apply_form_edits(&edit_engine, doc, edits).await?;
+                                operation_engine.flatten_forms(doc).await
+                            },
+                            "Flattening form fields…",
+                            window.window_handle(),
+                            engine,
+                            doc,
+                            cx,
+                        );
+                    })),
                 );
             }
         }
-        operations_toolbar
+        self.frosted_panel(operations_toolbar, theme::PANEL_RADIUS)
     }
 
     #[inline(never)]
-    fn render_document_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn render_zoom_toolbar(&mut self, cx: &mut Context<Self>) -> Div {
+        let zoom = h_flex()
+            .items_center()
+            .gap_1()
+            .p_1()
+            .child(
+                ui::icon_button("zoom-out", "Zoom out", gpui_kit::assets::IconName::ZoomOut)
+                    .on_click(cx.listener(|workspace, _, _, cx| workspace.zoom_by(1.0 / 1.1, cx))),
+            )
+            .child(
+                Button::new("zoom-reset")
+                    .ghost()
+                    .label(format!("{:.0}%", self.zoom * 100.0))
+                    .w(px(56.0))
+                    .h(px(theme::CONTROL_HEIGHT))
+                    .rounded(px(theme::BUTTON_RADIUS))
+                    .on_click(cx.listener(|workspace, _, _, cx| workspace.set_zoom(1.0, cx))),
+            )
+            .child(
+                ui::icon_button("zoom-in", "Zoom in", gpui_kit::assets::IconName::ZoomIn)
+                    .on_click(cx.listener(|workspace, _, _, cx| workspace.zoom_by(1.1, cx))),
+            )
+            .child(
+                ui::toolbar_button(
+                    "fit-width",
+                    "Width",
+                    gpui_kit::assets::IconName::StretchHorizontal,
+                )
+                .on_click(cx.listener(|workspace, _, window, cx| {
+                    if let Some(zoom) = workspace.fit_zoom(window, false) {
+                        workspace.set_zoom(zoom, cx);
+                    }
+                })),
+            )
+            .child(
+                ui::toolbar_button("fit-page", "Page", gpui_kit::assets::IconName::Maximize2)
+                    .on_click(cx.listener(|workspace, _, window, cx| {
+                        if let Some(zoom) = workspace.fit_zoom(window, true) {
+                            workspace.set_zoom(zoom, cx);
+                        }
+                    })),
+            );
+        self.frosted_panel(zoom, theme::PILL_RADIUS)
+    }
+
+    #[inline(never)]
+    fn render_status_panel(&self) -> Div {
+        self.frosted_panel(
+            div()
+                .px_3()
+                .py_2()
+                .text_xs()
+                .text_color(theme::secondary_text())
+                .child(self.status.clone()),
+            theme::PANEL_RADIUS,
+        )
+    }
+
+    #[inline(never)]
+    fn render_document_body(
+        &mut self,
+        window: &mut Window,
+        toolbar: Div,
+        operations_toolbar: Div,
+        zoom_toolbar: Div,
+        status_panel: Div,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let sidebar = self.sidebar(cx);
         let viewer = self.viewer(window, cx);
-        h_flex()
+        let mut viewer_shell = div()
+            .relative()
             .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(viewer)
+            .child(
+                div()
+                    .absolute()
+                    .top(px(12.0))
+                    .left_0()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(toolbar),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(14.0))
+                    .bottom(px(40.0))
+                    .child(status_panel),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .right(px(14.0))
+                    .bottom(px(40.0))
+                    .child(zoom_toolbar),
+            );
+        if self.document.is_some() {
+            viewer_shell = viewer_shell.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .w_full()
+                    .bottom(px(40.0))
+                    .flex()
+                    .justify_center()
+                    .child(operations_toolbar),
+            );
+        }
+        h_flex()
+            .w_full()
+            .flex_1()
+            .min_w_0()
             .min_h_0()
             .items_stretch()
             .child(sidebar)
-            .child(viewer)
+            .child(viewer_shell)
     }
 
     #[inline(never)]
-    fn render_root_shell(
-        &mut self,
-        toolbar: Div,
-        operations_toolbar: Div,
-        body: Div,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn render_root_shell(&mut self, body: Div, cx: &mut Context<Self>) -> Div {
         let dirty = self
             .document
             .as_ref()
@@ -2471,11 +2689,25 @@ impl Workspace {
                 TitleBar::new().bg(theme::chrome_tint()).child(
                     h_flex()
                         .w_full()
-                        .child(Label::new(title).text_color(theme::primary_text())),
+                        .items_center()
+                        .child(Label::new(title).text_color(theme::primary_text()))
+                        .child(
+                            div().ml_auto().child(
+                                ui::toolbar_button(
+                                    "open-settings",
+                                    "Settings",
+                                    gpui_kit::assets::IconName::Settings2,
+                                )
+                                .on_click(cx.listener(
+                                    |workspace, _, _, cx| {
+                                        workspace.active_dialog = Some(WorkspaceDialog::Settings);
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                        ),
                 ),
             )
-            .child(toolbar)
-            .child(operations_toolbar)
             .child(body)
     }
 
@@ -2599,8 +2831,17 @@ impl Render for Workspace {
 
         let toolbar = self.render_primary_toolbar(cx);
         let operations_toolbar = self.render_operations_toolbar(cx);
-        let body = self.render_document_body(window, cx);
-        let root = self.render_root_shell(toolbar, operations_toolbar, body, cx);
+        let zoom_toolbar = self.render_zoom_toolbar(cx);
+        let status_panel = self.render_status_panel();
+        let body = self.render_document_body(
+            window,
+            toolbar,
+            operations_toolbar,
+            zoom_toolbar,
+            status_panel,
+            cx,
+        );
+        let root = self.render_root_shell(body, cx);
         self.attach_root_interactions(root, cx)
             .id("sanson-workspace")
             .track_focus(&self.focus_handle)

@@ -35,18 +35,18 @@ pub(super) fn render(
         .iter()
         .map(|(width, height)| (*width * zoom, *height * zoom))
         .collect();
-    let item_sizes = Rc::new(
-        display_sizes
-            .iter()
-            .map(|(width, height)| size(px(*width), px(*height + PAGE_GAP * 2.0)))
-            .collect(),
-    );
     let viewport_width = (window.bounds().size.width.as_f32() - theme::SIDEBAR_WIDTH).max(240.0);
     let max_page_width = display_sizes
         .iter()
         .map(|(width, _)| *width + PAGE_GAP * 2.0)
         .fold(0.0_f32, f32::max);
     let content_width = viewport_width.max(max_page_width);
+    let item_sizes = Rc::new(
+        display_sizes
+            .iter()
+            .map(|(_, height)| size(px(content_width), px(*height + PAGE_GAP * 2.0)))
+            .collect(),
+    );
     let view = cx.entity();
     let list = v_virtual_list(
         view,
@@ -76,6 +76,7 @@ pub(super) fn render(
                     workspace.page_row(
                         PageRowLayout {
                             page,
+                            row_width: content_width,
                             width,
                             height,
                             scale_bucket,
