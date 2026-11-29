@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <g id="poodle" stroke="#272b31" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M177 166c-18-19-33-43-48-70-9-17-18-33-30-35-11-2-18 7-15 19 3 13 18 22 31 32 20 15 33 34 49 54 13 16 25 28 37 18z" fill="#f5f2ed"/>
+      <path d="M177 166c-18-19-33-43-48-70-9-17-18-33-30-35-11-2-18 7-15 19 3 13 18 22 31 32 20 15 33 34 49 54 13 16 25 28 37 18z" fill="#f5f2ed" transform="translate(512 0) scale(-1 1)"/>
+      <path d="M256 74c-17-20-45-15-58 6-25-8-49 11-46 37-26 6-38 32-23 55-23 18-18 45 4 60-14 24-1 48 23 54-6 23 16 43 40 37 11 26 39 31 60 13 21 18 49 13 60-13 24 6 46-14 40-37 24-6 37-30 23-54 22-15 27-42 4-60 15-23 3-49-23-55 3-26-21-45-46-37-13-21-41-26-58-6z" fill="#fffefa"/>
+      <ellipse cx="256" cy="261" rx="47" ry="30" fill="#f5f2ed" stroke="none"/>
+      <ellipse cx="207" cy="207" rx="12" ry="15" fill="#272b31" stroke="none"/>
+      <ellipse cx="305" cy="207" rx="12" ry="15" fill="#272b31" stroke="none"/>
+      <path d="M256 239c-14 0-20 9-14 19 4 6 11 10 14 10s10-4 14-10c6-10 0-19-14-19z" fill="#272b31" stroke="none"/>
+      <path d="M256 265v12m0 0c-7 7-16 7-22 2m22-2c7 7 16 7 22 2" fill="none" stroke-width="11"/>
+    </g>
+  </defs>
+
+  <rect x="8" y="8" width="496" height="496" rx="124" fill="#fffefa" stroke="#eeece6" stroke-width="10"/>
+  <use href="#poodle" transform="translate(0 4)"/>
+  <g stroke="#272b31" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M366 339h57l43 43v113H366z" fill="#fff"/>
+    <path d="M423 339v43h43" fill="#3b82d0"/>
+    <path d="M423 339v43h43" fill="none"/>
+  </g>
+</svg>

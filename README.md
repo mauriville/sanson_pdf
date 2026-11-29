@@ -40,6 +40,18 @@ cargo run -p sanson-pdf -- test-files/sample.pdf
 For cross-compilation, install the `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust
 targets. Package signing and notarization are part of the packaging milestone.
 
+## App icons
+
+The editable SVG sources and generated platform icons live in `assets/app-icon/`. Regenerate
+the Windows `.ico` and macOS `.icns` files with:
+
+```sh
+cargo run -p xtask -- icons
+```
+
+The Windows icon is embedded in the executable at build time. The `.icns` asset is ready for
+the macOS `.app` bundle, which is part of the packaging milestone.
+
 ## Development checks
 
 ```sh

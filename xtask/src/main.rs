@@ -2,17 +2,129 @@ use std::{env, error::Error, fmt::Write as _, fs, path::Path};
 
 fn main() -> Result<(), Box<dyn Error>> {
     match env::args().nth(1).as_deref() {
+        Some("icons") => {
+            generate_icons()?;
+            println!("Generated Windows and macOS icons in assets/app-icon/");
+        }
         Some("gen-form-fixture") => {
             let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../test-files/form-sample.pdf");
             write_form_fixture(&path)?;
             println!("Generated {}", path.display());
         }
         _ => {
+            eprintln!("Usage: cargo run -p xtask -- icons");
             eprintln!("Usage: cargo run -p xtask -- gen-form-fixture");
             eprintln!("Release staging is implemented with the packaging milestone.");
         }
     }
     Ok(())
+}
+
+fn generate_icons() -> Result<(), Box<dyn Error>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or_else(|| std::io::Error::other("xtask must be inside the workspace"))?;
+    let icon_dir = root.join("assets/app-icon");
+    let regular = parse_svg(&fs::read(icon_dir.join("sanson.svg"))?)?;
+    let small = parse_svg(&fs::read(icon_dir.join("sanson-small.svg"))?)?;
+
+    let ico_sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
+    let mut ico_images = Vec::with_capacity(ico_sizes.len());
+    for size in ico_sizes {
+        let tree = if size <= 32 { &small } else { &regular };
+        ico_images.push((size, render_png(tree, size)?));
+    }
+    fs::write(icon_dir.join("sanson.ico"), create_ico(&ico_images)?)?;
+
+    let icns_sizes = [16, 32, 64, 128, 256, 512, 1024];
+    let mut icns_images = Vec::with_capacity(icns_sizes.len());
+    for size in icns_sizes {
+        let tree = if size <= 32 { &small } else { &regular };
+        icns_images.push((size, render_png(tree, size)?));
+    }
+    fs::write(icon_dir.join("sanson.icns"), create_icns(&icns_images)?)?;
+
+    Ok(())
+}
+
+fn parse_svg(data: &[u8]) -> Result<resvg::usvg::Tree, Box<dyn Error>> {
+    Ok(resvg::usvg::Tree::from_data(
+        data,
+        &resvg::usvg::Options::default(),
+    )?)
+}
+
+fn render_png(tree: &resvg::usvg::Tree, size: u32) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)
+        .ok_or_else(|| std::io::Error::other("could not allocate icon image"))?;
+    let scale = size as f32 / tree.size().width();
+    resvg::render(
+        tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    Ok(pixmap.encode_png()?)
+}
+
+fn create_ico(images: &[(u32, Vec<u8>)]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let count = u16::try_from(images.len())?;
+    let mut output = Vec::new();
+    output.extend_from_slice(&[0, 0, 1, 0]);
+    output.extend_from_slice(&count.to_le_bytes());
+
+    let mut offset = u32::try_from(6 + images.len() * 16)?;
+    for (size, png) in images {
+        let dimension = if *size == 256 {
+            0
+        } else {
+            u8::try_from(*size)?
+        };
+        output.extend_from_slice(&[dimension, dimension, 0, 0]);
+        output.extend_from_slice(&1_u16.to_le_bytes());
+        output.extend_from_slice(&32_u16.to_le_bytes());
+        output.extend_from_slice(&u32::try_from(png.len())?.to_le_bytes());
+        output.extend_from_slice(&offset.to_le_bytes());
+        offset = offset
+            .checked_add(u32::try_from(png.len())?)
+            .ok_or_else(|| std::io::Error::other("ICO file is too large"))?;
+    }
+
+    for (_, png) in images {
+        output.extend_from_slice(png);
+    }
+    Ok(output)
+}
+
+fn create_icns(images: &[(u32, Vec<u8>)]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let total_size = images.iter().try_fold(8_usize, |total, (_, png)| {
+        total
+            .checked_add(8 + png.len())
+            .ok_or_else(|| std::io::Error::other("ICNS file is too large"))
+    })?;
+    let mut output = Vec::with_capacity(total_size);
+    output.extend_from_slice(b"icns");
+    output.extend_from_slice(&u32::try_from(total_size)?.to_be_bytes());
+
+    for (size, png) in images {
+        let chunk = match size {
+            16 => *b"icp4",
+            32 => *b"icp5",
+            64 => *b"icp6",
+            128 => *b"ic07",
+            256 => *b"ic08",
+            512 => *b"ic09",
+            1024 => *b"ic10",
+            _ => {
+                return Err(
+                    std::io::Error::other(format!("unsupported ICNS image size: {size}")).into(),
+                );
+            }
+        };
+        output.extend_from_slice(&chunk);
+        output.extend_from_slice(&u32::try_from(8 + png.len())?.to_be_bytes());
+        output.extend_from_slice(png);
+    }
+    Ok(output)
 }
 
 fn write_form_fixture(path: &Path) -> Result<(), Box<dyn Error>> {
