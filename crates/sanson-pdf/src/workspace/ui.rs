@@ -29,11 +29,14 @@ pub(super) fn icon_button(
     icon: IconName,
 ) -> Button {
     let label = label.into();
-    secondary_button(id, label.clone())
+    Button::new(id)
+        .ghost()
         .icon(icon)
         .accessibility_label(label.clone())
         .tooltip(label)
+        .h(px(theme::CONTROL_HEIGHT))
         .w(px(theme::CONTROL_HEIGHT))
+        .rounded(px(theme::BUTTON_RADIUS))
 }
 
 pub(super) fn primary_button(
