@@ -14,7 +14,10 @@ use pdfium_render::prelude::{
     PdfiumError, PdfiumInternalError,
 };
 
-use crate::{Bitmap, DocId, DocMeta, PageSize, PdfError, RenderTicket, loader::bind_pdfium};
+use crate::{
+    Bitmap, DocId, DocMeta, FieldId, FieldValue, FormField, PageSize, PdfError, RenderTicket,
+    forms, loader::bind_pdfium,
+};
 
 pub(super) enum Command {
     Open {
@@ -72,6 +75,16 @@ pub(super) enum Command {
         doc: DocId,
         path: PathBuf,
         reply: oneshot::Sender<Result<(), PdfError>>,
+    },
+    FormFields {
+        doc: DocId,
+        reply: oneshot::Sender<Result<Vec<FormField>, PdfError>>,
+    },
+    SetFieldValue {
+        doc: DocId,
+        field: FieldId,
+        value: FieldValue,
+        reply: oneshot::Sender<Result<DocMeta, PdfError>>,
     },
 }
 
@@ -198,6 +211,73 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
             }
             Command::Save { doc, path, reply } => {
                 let result = save_document(&documents, doc, &path);
+                let _ = reply.send(result);
+            }
+            Command::FormFields { doc, reply } => {
+                let result = documents
+                    .get(&doc)
+                    .ok_or(PdfError::UnknownDocument(doc))
+                    .and_then(forms::list_form_fields);
+                let _ = reply.send(result);
+            }
+            Command::SetFieldValue {
+                doc,
+                field,
+                value,
+                reply,
+            } => {
+                let result = match value {
+                    FieldValue::Selected(selected) => documents
+                        .get(&doc)
+                        .ok_or(PdfError::UnknownDocument(doc))
+                        .and_then(|document| {
+                            forms::set_choice_value(pdfium, document, field, selected)
+                        })
+                        .and_then(|replacement| {
+                            let meta = document_meta(doc, &replacement, true)?;
+                            documents.insert(doc, replacement);
+                            Ok(meta)
+                        }),
+                    FieldValue::Checked(checked) => {
+                        let is_radio = documents
+                            .get(&doc)
+                            .ok_or(PdfError::UnknownDocument(doc))
+                            .and_then(|document| forms::field_kind(document, field))
+                            .map(|kind| kind == crate::FormFieldKind::RadioButton);
+                        match is_radio {
+                            Ok(true) if checked => documents
+                                .get(&doc)
+                                .ok_or(PdfError::UnknownDocument(doc))
+                                .and_then(|document| {
+                                    forms::set_radio_value(pdfium, document, field)
+                                })
+                                .and_then(|replacement| {
+                                    let meta = document_meta(doc, &replacement, true)?;
+                                    documents.insert(doc, replacement);
+                                    Ok(meta)
+                                }),
+                            Ok(_) => documents
+                                .get_mut(&doc)
+                                .ok_or(PdfError::UnknownDocument(doc))
+                                .and_then(|document| {
+                                    forms::set_field_value(
+                                        document,
+                                        field,
+                                        FieldValue::Checked(checked),
+                                    )?;
+                                    document_meta(doc, document, true)
+                                }),
+                            Err(error) => Err(error),
+                        }
+                    }
+                    value => documents
+                        .get_mut(&doc)
+                        .ok_or(PdfError::UnknownDocument(doc))
+                        .and_then(|document| {
+                            forms::set_field_value(document, field, value)?;
+                            document_meta(doc, document, true)
+                        }),
+                };
                 let _ = reply.send(result);
             }
         }

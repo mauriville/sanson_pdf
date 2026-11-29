@@ -36,6 +36,12 @@ pub enum PdfError {
     InvalidInsertIndex { index: u32, page_count: u32 },
     #[error("invalid page range: {0}")]
     InvalidPageRange(String),
+    #[error("form field was not found")]
+    UnknownFormField,
+    #[error("form field is read-only")]
+    ReadOnlyFormField,
+    #[error("the value is not valid for this form field")]
+    InvalidFormValue,
     #[error("file operation failed: {0}")]
     Io(String),
 }

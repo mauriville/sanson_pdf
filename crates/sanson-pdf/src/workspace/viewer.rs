@@ -52,7 +52,7 @@ pub(super) fn render(
         view,
         "pdf-pages",
         item_sizes,
-        move |workspace, range, _window, cx| {
+        move |workspace, range, window, cx| {
             workspace.visible_pages = range.clone();
             workspace.cancel_offscreen_page_requests(&range);
             workspace.cancel_offscreen_thumbnail_requests();
@@ -73,7 +73,17 @@ pub(super) fn render(
                     let (width_pt, height_pt) = page_sizes[page];
                     let scale = bounded_render_scale(width_pt, height_pt, zoom, scale_factor);
                     let scale_bucket = (scale * 100.0).round().max(1.0) as u32;
-                    workspace.page_row(page, width, height, scale_bucket)
+                    workspace.page_row(
+                        PageRowLayout {
+                            page,
+                            width,
+                            height,
+                            scale_bucket,
+                            zoom,
+                        },
+                        window,
+                        cx,
+                    )
                 })
                 .collect()
         },

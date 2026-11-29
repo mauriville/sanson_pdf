@@ -16,7 +16,7 @@ use gpui_kit::{
         TitleBar, VirtualListScrollHandle, WindowExt,
         button::{Button, ButtonVariants},
         h_flex,
-        input::{Input, InputState},
+        input::{Input, InputState, Textarea, TextareaState},
         label::Label,
         notification::Notification,
         v_flex, v_virtual_list,
@@ -24,10 +24,14 @@ use gpui_kit::{
     div, img, px, size,
 };
 use image::{Frame, ImageBuffer, Rgba};
-use sanson_core::{Bitmap, DocId, DocMeta, Engine, PdfError, RenderTicket};
+use sanson_core::{
+    Bitmap, DocId, DocMeta, Engine, FieldId, FieldValue, FormField, FormFieldKind, PdfError,
+    RenderTicket,
+};
 use serde::{Deserialize, Serialize};
 
 mod dialogs;
+mod form_overlay;
 mod sidebar;
 mod viewer;
 
@@ -48,6 +52,20 @@ struct CachedImage {
     image: Arc<RenderImage>,
     scale_bucket: u32,
     last_used: u64,
+}
+
+#[derive(Clone)]
+enum FormInput {
+    Text(gpui_kit::Entity<InputState>),
+    Multiline(gpui_kit::Entity<TextareaState>),
+}
+
+struct PageRowLayout {
+    page: usize,
+    width: f32,
+    height: f32,
+    scale_bucket: u32,
+    zoom: f32,
 }
 
 struct DragPreview {
@@ -71,6 +89,12 @@ pub struct Workspace {
     retired_images: Vec<Arc<RenderImage>>,
     recent_files: Vec<PathBuf>,
     selected_pages: BTreeSet<u32>,
+    form_fields: Vec<FormField>,
+    form_inputs: HashMap<FieldId, FormInput>,
+    form_edits: HashMap<FieldId, FieldValue>,
+    form_subscriptions: HashMap<FieldId, gpui_kit::Subscription>,
+    form_base_dirty: Option<bool>,
+    active_choice: Option<FieldId>,
     selection_anchor: Option<u32>,
     page_scroll: VirtualListScrollHandle,
     thumbnail_scroll: VirtualListScrollHandle,
@@ -123,6 +147,12 @@ impl Workspace {
             retired_images: Vec::new(),
             recent_files: read_recent_files(),
             selected_pages: BTreeSet::new(),
+            form_fields: Vec::new(),
+            form_inputs: HashMap::new(),
+            form_edits: HashMap::new(),
+            form_subscriptions: HashMap::new(),
+            form_base_dirty: None,
+            active_choice: None,
             selection_anchor: None,
             page_scroll: VirtualListScrollHandle::new(),
             thumbnail_scroll: VirtualListScrollHandle::new(),
@@ -160,6 +190,158 @@ impl Workspace {
             return;
         }
         self.load_path_now(path, cx);
+    }
+
+    fn form_input(
+        &mut self,
+        field: &FormField,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FormInput {
+        if let Some(input) = self.form_inputs.get(&field.id) {
+            return input.clone();
+        }
+        let initial_value = field.value.clone();
+        let masked = field.password;
+        let field_id = field.id;
+        let (input, subscription) = if field.multiline && !masked {
+            let input = cx.new(|cx| TextareaState::new(window, cx).default_value(initial_value));
+            let subscription = cx.observe(&input, move |workspace, input, cx| {
+                let value = input.read(cx).value().to_string();
+                workspace.set_form_edit(field_id, FieldValue::Text(value), cx);
+            });
+            (FormInput::Multiline(input), subscription)
+        } else {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .default_value(initial_value)
+                    .placeholder(field.name.clone())
+                    .masked(masked)
+            });
+            let subscription = cx.observe(&input, move |workspace, input, cx| {
+                let value = input.read(cx).unmask_value().to_string();
+                workspace.set_form_edit(field_id, FieldValue::Text(value), cx);
+            });
+            (FormInput::Text(input), subscription)
+        };
+        self.form_inputs.insert(field.id, input.clone());
+        self.form_subscriptions.insert(field.id, subscription);
+        input
+    }
+
+    fn set_form_edit(&mut self, field: FieldId, value: FieldValue, cx: &mut Context<Self>) {
+        if self.form_edits.get(&field) == Some(&value) {
+            return;
+        }
+        let radio_selection = self
+            .form_fields
+            .iter()
+            .find(|form_field| {
+                form_field.id == field && form_field.kind == FormFieldKind::RadioButton
+            })
+            .filter(|_| value == FieldValue::Checked(true))
+            .map(|form_field| {
+                let group_ids = self
+                    .form_fields
+                    .iter()
+                    .filter(|candidate| {
+                        candidate.kind == FormFieldKind::RadioButton
+                            && candidate.name == form_field.name
+                    })
+                    .map(|candidate| candidate.id)
+                    .collect::<Vec<_>>();
+                (group_ids, form_field.checked)
+            });
+        if let Some((group_ids, was_checked)) = radio_selection {
+            if self.form_edits.is_empty() {
+                self.form_base_dirty = self.document.as_ref().map(|document| document.dirty);
+            }
+            self.form_edits
+                .retain(|edited_id, _| !group_ids.contains(edited_id));
+            if !was_checked {
+                self.form_edits.insert(field, FieldValue::Checked(true));
+            }
+            if self.form_edits.is_empty()
+                && let (Some(document), Some(base_dirty)) =
+                    (self.document.as_mut(), self.form_base_dirty.take())
+            {
+                document.dirty = base_dirty;
+            } else if let Some(document) = self.document.as_mut() {
+                document.dirty = true;
+            }
+            self.status = if self.form_edits.is_empty() {
+                "Radio selection restored to its saved value".to_owned()
+            } else {
+                "Unsaved form changes".to_owned()
+            };
+            cx.notify();
+            return;
+        }
+        let matches_original = self
+            .form_fields
+            .iter()
+            .find(|form_field| form_field.id == field)
+            .is_some_and(|form_field| match (&form_field.kind, &value) {
+                (FormFieldKind::Text, FieldValue::Text(value)) => value == &form_field.value,
+                (FormFieldKind::Checkbox, FieldValue::Checked(value)) => {
+                    *value == form_field.checked
+                }
+                (FormFieldKind::ComboBox | FormFieldKind::ListBox, FieldValue::Selected(index)) => {
+                    form_field.options.iter().position(|option| option.selected)
+                        == usize::try_from(*index).ok()
+                }
+                _ => false,
+            });
+        if matches_original {
+            if self.form_edits.remove(&field).is_some() {
+                if self.form_edits.is_empty()
+                    && let (Some(document), Some(base_dirty)) =
+                        (self.document.as_mut(), self.form_base_dirty.take())
+                {
+                    document.dirty = base_dirty;
+                }
+                self.status = if self.form_edits.is_empty() {
+                    if self
+                        .document
+                        .as_ref()
+                        .is_some_and(|document| document.dirty)
+                    {
+                        "The PDF has other unsaved changes".to_owned()
+                    } else {
+                        "Form fields restored to their saved values".to_owned()
+                    }
+                } else {
+                    "Unsaved form changes".to_owned()
+                };
+                cx.notify();
+            }
+            return;
+        }
+        if self.form_edits.is_empty() {
+            self.form_base_dirty = self.document.as_ref().map(|document| document.dirty);
+        }
+        self.form_edits.insert(field, value);
+        if let Some(document) = self.document.as_mut() {
+            document.dirty = true;
+        }
+        self.status = "Unsaved form changes".to_owned();
+        cx.notify();
+    }
+
+    fn pending_form_edits(&self) -> Vec<(FieldId, FieldValue)> {
+        self.form_edits
+            .iter()
+            .map(|(field, value)| (*field, value.clone()))
+            .collect()
+    }
+
+    fn clear_form_state(&mut self, fields: Vec<FormField>) {
+        self.form_fields = fields;
+        self.form_inputs.clear();
+        self.form_subscriptions.clear();
+        self.form_edits.clear();
+        self.form_base_dirty = None;
+        self.active_choice = None;
     }
 
     fn load_path_now(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -508,7 +690,19 @@ impl Workspace {
         self.failed_pages.clear();
     }
 
-    fn page_row(&mut self, page: usize, width: f32, height: f32, scale_bucket: u32) -> Div {
+    fn page_row(
+        &mut self,
+        layout: PageRowLayout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let PageRowLayout {
+            page,
+            width,
+            height,
+            scale_bucket,
+            zoom,
+        } = layout;
         self.next_image_use = self.next_image_use.wrapping_add(1);
         let now = self.next_image_use;
         let page_image = self.page_images.get_mut(&(page as u32)).map(|cached| {
@@ -549,6 +743,13 @@ impl Workspace {
                     .child("Rendering page…")
                     .into_any_element()
             });
+        let page_surface = page_surface.child(form_overlay::render_page(
+            self,
+            page as u32,
+            zoom,
+            window,
+            cx,
+        ));
         div()
             .w_full()
             .h(px(row_height))
@@ -656,10 +857,18 @@ impl Workspace {
         let Some(order) = page_order_after_drop(document.page_count, dragged, target) else {
             return;
         };
+        let edits = self.pending_form_edits();
+        let edit_engine = engine.clone();
+        let operation_engine = engine.clone();
         self.start_page_mutation(
-            async move { engine.reorder_pages(doc, order).await },
+            async move {
+                apply_form_edits(&edit_engine, doc, edits).await?;
+                operation_engine.reorder_pages(doc, order).await
+            },
             "Reordering pages…",
             window_handle,
+            engine,
+            doc,
             cx,
         );
     }
@@ -678,10 +887,18 @@ impl Workspace {
             cx.notify();
             return;
         }
+        let edits = self.pending_form_edits();
+        let edit_engine = engine.clone();
+        let operation_engine = engine.clone();
         self.start_page_mutation(
-            async move { engine.delete_pages(doc, pages).await },
+            async move {
+                apply_form_edits(&edit_engine, doc, edits).await?;
+                operation_engine.delete_pages(doc, pages).await
+            },
             "Deleting pages…",
             window_handle,
+            engine,
+            doc,
             cx,
         );
     }
@@ -701,10 +918,18 @@ impl Workspace {
             cx.notify();
             return;
         }
+        let edits = self.pending_form_edits();
+        let edit_engine = engine.clone();
+        let operation_engine = engine.clone();
         self.start_page_mutation(
-            async move { engine.rotate_pages(doc, pages, degrees).await },
+            async move {
+                apply_form_edits(&edit_engine, doc, edits).await?;
+                operation_engine.rotate_pages(doc, pages, degrees).await
+            },
             "Rotating pages…",
             window_handle,
+            engine,
+            doc,
             cx,
         );
     }
@@ -714,6 +939,8 @@ impl Workspace {
         operation: F,
         in_progress: &'static str,
         window_handle: gpui_kit::AnyWindowHandle,
+        refresh_engine: Engine,
+        doc: DocId,
         cx: &mut Context<Self>,
     ) where
         F: Future<Output = Result<DocMeta, PdfError>> + 'static,
@@ -724,9 +951,23 @@ impl Workspace {
         let view = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             let result = operation.await;
+            let refreshed_fields = if result.is_ok() {
+                match refresh_engine.form_fields(doc).await {
+                    Ok(fields) => Some(fields),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not refresh PDF form fields");
+                        Some(Vec::new())
+                    }
+                }
+            } else {
+                None
+            };
             let notification = view.update(cx, |workspace, cx| match result {
                 Ok(meta) if workspace.current_doc == Some(meta.id) => {
                     workspace.document = Some(meta.clone());
+                    if let Some(fields) = refreshed_fields {
+                        workspace.clear_form_state(fields);
+                    }
                     workspace.clear_document_images();
                     workspace.selected_pages.clear();
                     workspace.selection_anchor = None;
@@ -794,6 +1035,7 @@ impl Workspace {
             .map(PathBuf::from)
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
         let save_path = cx.prompt_for_new_path(&directory, Some("extracted.pdf"));
+        let edits = self.pending_form_edits();
         self.active_dialog = None;
         self.status = "Choose where to save the extracted pages…".to_owned();
         cx.notify();
@@ -801,10 +1043,14 @@ impl Workspace {
         let view = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             let result = match save_path.await {
-                Ok(Ok(Some(path))) => engine
-                    .extract_pages(doc, pages, path.clone())
+                Ok(Ok(Some(path))) => {
+                    async {
+                        apply_form_edits(&engine, doc, edits).await?;
+                        engine.extract_pages(doc, pages, path.clone()).await?;
+                        Ok(path)
+                    }
                     .await
-                    .map(|()| path),
+                }
                 Ok(Ok(None)) | Err(_) => return,
                 Ok(Err(error)) => Err(PdfError::Io(error.to_string())),
             };
@@ -865,6 +1111,7 @@ impl Workspace {
                     .min(document.page_count as usize) as u32
             }
         };
+        let edits = self.pending_form_edits();
         let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: true,
             directories: false,
@@ -884,10 +1131,18 @@ impl Workspace {
                 return;
             };
             view.update(cx, |workspace, cx| {
+                let edit_engine = engine.clone();
+                let operation_engine = engine.clone();
+                let refresh_engine = engine.clone();
                 workspace.start_page_mutation(
-                    async move { engine.merge_from(doc, path, insert_at).await },
+                    async move {
+                        apply_form_edits(&edit_engine, doc, edits).await?;
+                        operation_engine.merge_from(doc, path, insert_at).await
+                    },
                     "Merging PDF…",
                     window_handle,
+                    refresh_engine,
+                    doc,
                     cx,
                 );
             })
@@ -949,14 +1204,48 @@ impl Workspace {
         let Some((engine, doc)) = self.engine.clone().zip(self.current_doc) else {
             return;
         };
+        let edits = self.pending_form_edits();
+        let had_form_edits = !edits.is_empty();
         self.status = "Saving PDF…".to_owned();
         cx.notify();
         let view = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
+            if let Err(error) = apply_form_edits(&engine, doc, edits).await {
+                let update = view.update(cx, |workspace, cx| {
+                    let message = format!("Could not save PDF: {error}");
+                    workspace.status = message.clone();
+                    cx.notify();
+                    Some(message)
+                });
+                if let Ok(Some(message)) = update {
+                    cx.update_window(window_handle, |_, window, cx| {
+                        window.push_notification(Notification::error(message), cx);
+                    })
+                    .ok();
+                }
+                return;
+            }
             let result = engine.save(doc, path.clone()).await;
+            let refreshed_fields = if result.is_ok() {
+                match engine.form_fields(doc).await {
+                    Ok(fields) => Some(fields),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not refresh saved form fields");
+                        Some(Vec::new())
+                    }
+                }
+            } else {
+                None
+            };
             let update = view.update(cx, |workspace, cx| match result {
                 Ok(()) if workspace.current_doc == Some(doc) => {
                     workspace.current_path = Some(path.clone());
+                    if had_form_edits {
+                        workspace.clear_document_images();
+                    }
+                    if let Some(fields) = refreshed_fields {
+                        workspace.clear_form_state(fields);
+                    }
                     if let Some(document) = workspace.document.as_mut() {
                         document.dirty = false;
                     }
@@ -1054,6 +1343,17 @@ fn page_order_after_drop(page_count: u32, dragged: &[u32], target: u32) -> Optio
     (order != original).then_some(order)
 }
 
+async fn apply_form_edits(
+    engine: &Engine,
+    doc: DocId,
+    edits: Vec<(FieldId, FieldValue)>,
+) -> Result<(), PdfError> {
+    for (field, value) in edits {
+        engine.set_field_value(doc, field, value).await?;
+    }
+    Ok(())
+}
+
 async fn open_pdf_for_view(
     engine: Engine,
     path: PathBuf,
@@ -1106,6 +1406,13 @@ async fn open_pdf_for_view(
         return;
     }
 
+    let form_fields = match engine.form_fields(meta.id).await {
+        Ok(fields) => fields,
+        Err(error) => {
+            tracing::warn!(%error, "could not inspect PDF form fields");
+            Vec::new()
+        }
+    };
     let update_result = view.update(cx, |workspace, cx| {
         if workspace.open_generation != generation {
             return None;
@@ -1113,6 +1420,7 @@ async fn open_pdf_for_view(
         let previous_doc = workspace.current_doc.replace(meta.id);
         workspace.clear_document_images();
         workspace.document = Some(meta.clone());
+        workspace.clear_form_state(form_fields);
         workspace.current_path = Some(path.clone());
         workspace.password_path = None;
         workspace.selected_pages.clear();

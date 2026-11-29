@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use futures::executor::block_on;
-use sanson_core::{Engine, PdfError, parse_page_range};
+use sanson_core::{Engine, FieldValue, FormFieldKind, PdfError, parse_page_range};
 
 #[test]
 fn opens_and_renders_the_sample_pdf_on_the_worker() {
@@ -16,6 +16,11 @@ fn opens_and_renders_the_sample_pdf_on_the_worker() {
     assert_eq!(meta.page_sizes[0].width_pt, 612.0);
     assert_eq!(meta.page_sizes[0].height_pt, 792.0);
     assert!(!meta.encrypted);
+    assert!(
+        block_on(engine.form_fields(meta.id))
+            .expect("form fields should be inspectable")
+            .is_empty()
+    );
 
     let bitmap =
         block_on(engine.render_page(meta.id, 0, 0.5)).expect("sample PDF page should render");
@@ -229,6 +234,85 @@ fn page_operations_save_extract_merge_and_round_trip() {
     }
 }
 
+#[test]
+fn form_fields_can_be_read_filled_and_reopened() {
+    let directory = tempfile::tempdir().expect("temporary test directory should be created");
+    let path = directory.path().join("forms.pdf");
+    write_form_pdf(&path);
+    let engine = Engine::start().expect("PDFium should be installed for this smoke test");
+    let meta = block_on(engine.open(path.clone(), None)).expect("form fixture should open");
+    let fields = block_on(engine.form_fields(meta.id)).expect("form widgets should enumerate");
+    assert_eq!(fields.len(), 7, "{fields:#?}");
+    assert_eq!(fields[0].name, "Name");
+    assert_eq!(fields[0].kind, FormFieldKind::Text);
+    assert_eq!(fields[0].value, "Initial");
+    assert_eq!(fields[0].bounds.left, 72.0);
+    assert_eq!(fields[0].bounds.top, 112.0);
+    assert_eq!(fields[1].kind, FormFieldKind::Checkbox);
+    assert!(!fields[1].checked);
+    assert_eq!(fields[2].kind, FormFieldKind::ComboBox);
+    assert_eq!(fields[2].options.len(), 2);
+    assert_eq!(fields[3].kind, FormFieldKind::RadioButton);
+    assert_eq!(fields[4].kind, FormFieldKind::RadioButton);
+    assert_eq!(fields[5].kind, FormFieldKind::ListBox);
+    assert_eq!(fields[5].value, "One", "{fields:#?}");
+    assert!(fields[6].read_only);
+    assert_eq!(fields[6].value, "Locked");
+
+    let meta = block_on(engine.set_field_value(
+        meta.id,
+        fields[0].id,
+        FieldValue::Text("Sanson PDF".to_owned()),
+    ))
+    .expect("text field should update");
+    assert!(meta.dirty);
+    let meta = block_on(engine.set_field_value(meta.id, fields[1].id, FieldValue::Checked(true)))
+        .expect("checkbox should update");
+    assert!(matches!(
+        block_on(engine.set_field_value(meta.id, fields[2].id, FieldValue::Selected(99))),
+        Err(PdfError::InvalidFormValue)
+    ));
+    assert!(matches!(
+        block_on(engine.set_field_value(
+            meta.id,
+            fields[1].id,
+            FieldValue::Text("wrong type".to_owned())
+        )),
+        Err(PdfError::InvalidFormValue)
+    ));
+    assert!(matches!(
+        block_on(engine.set_field_value(
+            meta.id,
+            fields[6].id,
+            FieldValue::Text("Changed".to_owned())
+        )),
+        Err(PdfError::ReadOnlyFormField)
+    ));
+    let meta = block_on(engine.set_field_value(meta.id, fields[2].id, FieldValue::Selected(1)))
+        .expect("combo box selection should update");
+    let meta = block_on(engine.set_field_value(meta.id, fields[4].id, FieldValue::Checked(true)))
+        .expect("radio button should update");
+    let meta = block_on(engine.set_field_value(meta.id, fields[5].id, FieldValue::Selected(1)))
+        .expect("nested combo box selection should update");
+    block_on(engine.save(meta.id, path.clone())).expect("filled form should save");
+
+    let reopened = block_on(engine.open(path, None)).expect("filled PDF should reopen");
+    let fields = block_on(engine.form_fields(reopened.id)).expect("saved fields should enumerate");
+    assert_eq!(fields[0].value, "Sanson PDF");
+    assert!(fields[1].checked);
+    assert_eq!(fields[2].value, "Second");
+    assert!(!fields[3].checked);
+    assert!(fields[4].checked);
+    assert_eq!(fields[5].value, "Two", "{fields:#?}");
+    let rendered =
+        block_on(engine.render_page(reopened.id, 0, 1.0)).expect("saved form page should render");
+    assert!(rendered.width > 0);
+    assert!(rendered.height > 0);
+    for id in [meta.id, reopened.id] {
+        block_on(engine.close(id)).expect("form document should close");
+    }
+}
+
 fn write_test_pdf(path: &std::path::Path, page_sizes: &[(u32, u32)]) {
     use std::fmt::Write as _;
 
@@ -276,4 +360,47 @@ fn write_test_pdf(path: &std::path::Path, page_sizes: &[(u32, u32)]) {
     );
     bytes.extend_from_slice(xref.as_bytes());
     std::fs::write(path, bytes).expect("fixture PDF should be written");
+}
+
+fn write_form_pdf(path: &std::path::Path) {
+    use std::fmt::Write as _;
+
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm 9 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >> /Contents 4 0 R /Annots [5 0 R 7 0 R 8 0 R 13 0 R 14 0 R 17 0 R 18 0 R] >>".to_owned(),
+        "<< /Length 0 >>\nstream\n\nendstream".to_owned(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /V (Initial) /Rect [72 650 300 680] /P 3 0 R /F 4 /DA (/Helv 12 Tf 0 g) >>".to_owned(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        "<< /Type /Annot /Subtype /Widget /FT /Btn /T (Agree) /V /Off /AS /Off /Rect [72 610 90 628] /P 3 0 R /F 4 /AP << /N << /Off 10 0 R /Yes 11 0 R >> >> >>".to_owned(),
+        "<< /Type /Annot /Subtype /Widget /FT /Ch /Ff 131072 /T (Choice) /V (First) /Opt [(First) (Second)] /Rect [72 570 240 596] /P 3 0 R /F 4 /DA (/Helv 12 Tf 0 g) >>".to_owned(),
+        "<< /Fields [5 0 R 7 0 R 8 0 R 12 0 R 15 0 R 18 0 R] /NeedAppearances true /DR << /Font << /Helv 6 0 R >> >> >>".to_owned(),
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 18 18] /Resources << >> /Length 0 >>\nstream\n\nendstream".to_owned(),
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 18 18] /Resources << >> /Length 0 >>\nstream\n\nendstream".to_owned(),
+        "<< /FT /Btn /Ff 32768 /T (Status) /V /Off /Kids [13 0 R 14 0 R] >>".to_owned(),
+        "<< /Type /Annot /Subtype /Widget /Parent 12 0 R /AS /Off /Rect [72 530 90 548] /P 3 0 R /F 4 /AP << /N << /Off 10 0 R /Yes 11 0 R >> >> >>".to_owned(),
+        "<< /Type /Annot /Subtype /Widget /Parent 12 0 R /AS /Off /Rect [100 530 118 548] /P 3 0 R /F 4 /AP << /N << /Off 10 0 R /No 11 0 R >> >> >>".to_owned(),
+        "<< /T (Group) /Kids [16 0 R] >>".to_owned(),
+        "<< /FT /Ch /T (NestedChoice) /V (One) /Opt [(One) (Two)] /Kids [17 0 R] >>".to_owned(),
+        "<< /Type /Annot /Subtype /Widget /Parent 16 0 R /Rect [72 490 240 516] /P 3 0 R /F 4 /DA (/Helv 12 Tf 0 g) >>".to_owned(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /Ff 1 /T (Locked) /V (Locked) /Rect [72 450 300 480] /P 3 0 R /F 4 /DA (/Helv 12 Tf 0 g) >>".to_owned(),
+    ];
+    let mut bytes = b"%PDF-1.4\n%Sanson form fixture\n".to_vec();
+    let mut offsets = Vec::with_capacity(objects.len());
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref_offset = bytes.len();
+    let mut xref = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for offset in offsets {
+        let _ = writeln!(&mut xref, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        &mut xref,
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
+        objects.len() + 1
+    );
+    bytes.extend_from_slice(xref.as_bytes());
+    std::fs::write(path, bytes).expect("form fixture should be written");
 }

@@ -10,7 +10,7 @@ use std::{
 use crossbeam_channel::Sender;
 use futures::channel::oneshot;
 
-use crate::{PdfError, worker::Command};
+use crate::{FieldId, FieldValue, FormField, PdfError, worker::Command};
 
 pub type DocId = u64;
 type RenderVersions = HashMap<(DocId, u32, RenderKind), u64>;
@@ -311,6 +311,32 @@ impl Engine {
         let (reply, response) = oneshot::channel();
         self.tx
             .send(Command::Save { doc, path, reply })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        response.await.map_err(|_| PdfError::WorkerStopped)?
+    }
+
+    pub async fn form_fields(&self, doc: DocId) -> Result<Vec<FormField>, PdfError> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::FormFields { doc, reply })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        response.await.map_err(|_| PdfError::WorkerStopped)?
+    }
+
+    pub async fn set_field_value(
+        &self,
+        doc: DocId,
+        field: FieldId,
+        value: FieldValue,
+    ) -> Result<DocMeta, PdfError> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::SetFieldValue {
+                doc,
+                field,
+                value,
+                reply,
+            })
             .map_err(|_| PdfError::WorkerStopped)?;
         response.await.map_err(|_| PdfError::WorkerStopped)?
     }

@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 crossbeam-channel = "0.5.17"
 futures = "0.3.34"
+lopdf = "0.47.0"
 pdfium-render = "0.9.6"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
