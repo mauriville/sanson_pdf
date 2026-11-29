@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::{Engine, PdfError, engine::ExtractedTextLine};
+use crate::{DocMeta, Engine, PdfError, engine::ExtractedTextLine};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TextFormat {
@@ -18,19 +18,26 @@ pub async fn extract_text(
     let meta = engine
         .open(input.as_ref().to_path_buf(), password.map(str::to_owned))
         .await?;
-    let text_result = engine
-        .extract_text_lines(meta.id)
-        .await
-        .map(|pages| match format {
-            TextFormat::Plain => plain_text(&pages),
-            TextFormat::Markdown => markdown_text(&pages),
-        });
+    let text_result = extract_text_from_document(engine, &meta, format).await;
     let close_result = engine.close(meta.id).await;
     match (text_result, close_result) {
         (Err(error), _) => Err(error),
         (Ok(_), Err(error)) => Err(error),
         (Ok(text), Ok(())) => Ok(text),
     }
+}
+
+/// Extracts text from a document that is already open in the PDFium worker.
+pub async fn extract_text_from_document(
+    engine: &Engine,
+    document: &DocMeta,
+    format: TextFormat,
+) -> Result<String, PdfError> {
+    let pages = engine.extract_text_lines(document.id).await?;
+    Ok(match format {
+        TextFormat::Plain => plain_text(&pages),
+        TextFormat::Markdown => markdown_text(&pages),
+    })
 }
 
 fn plain_text(pages: &[Vec<ExtractedTextLine>]) -> String {

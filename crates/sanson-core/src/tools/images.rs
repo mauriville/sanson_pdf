@@ -10,7 +10,7 @@ use image::{
 };
 use lopdf::{Dictionary, Document, Object, Stream};
 
-use crate::{Engine, PdfError};
+use crate::{DocMeta, Engine, PdfError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ImageFormat {
@@ -165,39 +165,57 @@ pub async fn pdf_to_images(
     format: ImageFormat,
     password: Option<&str>,
 ) -> Result<Vec<PathBuf>, PdfError> {
+    validate_dpi(dpi, "PDF-to-image")?;
+    let meta = engine
+        .open(input.as_ref().to_path_buf(), password.map(str::to_owned))
+        .await?;
+    let result = pdf_to_images_from_document(engine, &meta, output_directory, dpi, format).await;
+    let close_result = engine.close(meta.id).await;
+    match (result, close_result) {
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+        (Ok(paths), Ok(())) => Ok(paths),
+    }
+}
+
+/// Renders all pages from an already-open document without reopening its source path.
+pub async fn pdf_to_images_from_document(
+    engine: &Engine,
+    document: &DocMeta,
+    output_directory: impl AsRef<Path>,
+    dpi: f32,
+    format: ImageFormat,
+) -> Result<Vec<PathBuf>, PdfError> {
+    validate_dpi(dpi, "PDF-to-image")?;
+    if document.page_count == 0 {
+        return Err(PdfError::EmptyPageSelection);
+    }
+    let output_directory = output_directory.as_ref();
+    fs::create_dir_all(output_directory).map_err(|error| PdfError::Io(error.to_string()))?;
+    let mut paths = Vec::with_capacity(document.page_count as usize);
+    for index in 0..document.page_count {
+        let bitmap = engine.render_page(document.id, index, dpi / 72.0).await?;
+        let image =
+            ImageBuffer::<Rgba<u8>, _>::from_raw(bitmap.width, bitmap.height, bitmap.pixels)
+                .ok_or_else(|| {
+                    PdfError::Tool("PDF renderer returned an invalid image buffer".to_owned())
+                })?;
+        let path = output_directory.join(format!("page-{:04}.{}", index + 1, format.extension()));
+        DynamicImage::ImageRgba8(image)
+            .save_with_format(&path, format.image_format())
+            .map_err(|error| PdfError::Io(error.to_string()))?;
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+fn validate_dpi(dpi: f32, label: &str) -> Result<(), PdfError> {
     if !dpi.is_finite() || !(12.0..=1200.0).contains(&dpi) {
-        return Err(PdfError::Tool(
-            "PDF-to-image DPI must be between 12 and 1200".to_owned(),
-        ));
+        return Err(PdfError::Tool(format!(
+            "{label} DPI must be between 12 and 1200"
+        )));
     }
-    let input = input.as_ref().to_path_buf();
-    let output_directory = output_directory.as_ref().to_path_buf();
-    let meta = engine.open(input, password.map(str::to_owned)).await?;
-    let result = async {
-        if meta.page_count == 0 {
-            return Err(PdfError::EmptyPageSelection);
-        }
-        fs::create_dir_all(&output_directory).map_err(|error| PdfError::Io(error.to_string()))?;
-        let mut paths = Vec::with_capacity(meta.page_count as usize);
-        for index in 0..meta.page_count {
-            let bitmap = engine.render_page(meta.id, index, dpi / 72.0).await?;
-            let image =
-                ImageBuffer::<Rgba<u8>, _>::from_raw(bitmap.width, bitmap.height, bitmap.pixels)
-                    .ok_or_else(|| {
-                        PdfError::Tool("PDF renderer returned an invalid image buffer".to_owned())
-                    })?;
-            let path =
-                output_directory.join(format!("page-{:04}.{}", index + 1, format.extension()));
-            DynamicImage::ImageRgba8(image)
-                .save_with_format(&path, format.image_format())
-                .map_err(|error| PdfError::Io(error.to_string()))?;
-            paths.push(path);
-        }
-        Ok(paths)
-    }
-    .await;
-    let _ = engine.close(meta.id).await;
-    result
+    Ok(())
 }
 
 fn decode_oriented_image(path: &Path) -> Result<DynamicImage, PdfError> {

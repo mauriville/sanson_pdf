@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 mod dialogs;
 mod form_overlay;
 mod sidebar;
+mod tools;
 mod viewer;
 
 use crate::theme;
@@ -125,6 +126,8 @@ pub struct Workspace {
     password_path: Option<PathBuf>,
     password_input: gpui_kit::Entity<InputState>,
     extract_range_input: gpui_kit::Entity<InputState>,
+    tool_password_input: gpui_kit::Entity<InputState>,
+    tool_password_action: Option<tools::ToolPasswordAction>,
     active_dialog: Option<WorkspaceDialog>,
     pending_action: Option<PendingAction>,
     status: String,
@@ -147,6 +150,11 @@ impl Workspace {
         });
         let extract_range_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 1-3, 5"));
+        let tool_password_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("PDF password")
+                .masked(true)
+        });
         let status = if pdfium_error.is_some() {
             "PDFium is missing. Install it with the script in scripts/.".to_owned()
         } else {
@@ -191,6 +199,8 @@ impl Workspace {
             password_path: None,
             password_input,
             extract_range_input,
+            tool_password_input,
+            tool_password_action: None,
             active_dialog: None,
             pending_action: None,
             status,
@@ -2374,6 +2384,12 @@ impl Render for Workspace {
                             workspace.save_as(window, false, cx)
                         })),
                 );
+            operations_toolbar = operations_toolbar.child(
+                Button::new("pdf-tools")
+                    .ghost()
+                    .label("Tools…")
+                    .on_click(cx.listener(|workspace, _, _, cx| workspace.open_tools_dialog(cx))),
+            );
             operations_toolbar =
                 operations_toolbar
                     .child(

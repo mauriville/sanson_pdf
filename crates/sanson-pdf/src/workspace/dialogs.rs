@@ -10,6 +10,8 @@ pub(super) enum PendingAction {
 pub(super) enum WorkspaceDialog {
     Extract,
     Merge,
+    Tools,
+    ToolPassword,
 }
 
 #[derive(Clone, Copy)]
@@ -150,6 +152,187 @@ pub(super) fn render(
                                         window,
                                         cx,
                                     )
+                                })),
+                        ),
+                ),
+            WorkspaceDialog::Tools => {
+                v_flex()
+                    .w(px(460.0))
+                    .gap_3()
+                    .p_5()
+                    .child(Label::new("PDF tools").text_color(theme::primary_text()))
+                    .child(
+                        div().text_sm().text_color(theme::secondary_text()).child(
+                            "Create a new output file; the open document is left unchanged.",
+                        ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme::secondary_text())
+                            .child(
+                                "Defaults: A4 at 150 DPI, PNG at 150 DPI, DRAFT watermark, and 24 pt crop margins.",
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("tool-split")
+                                    .ghost()
+                                    .label("Split pages…")
+                                    .on_click(cx.listener(|workspace, _, window, cx| {
+                                        workspace.start_split_tool(window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("tool-to-images")
+                                    .ghost()
+                                    .label("PDF → Images…")
+                                    .on_click(cx.listener(|workspace, _, window, cx| {
+                                        workspace.start_pdf_to_images_tool(window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("tool-images-to-pdf")
+                                    .ghost()
+                                    .label("Images → PDF…")
+                                    .on_click(cx.listener(|workspace, _, window, cx| {
+                                        workspace.start_images_to_pdf_tool(window, cx)
+                                    })),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("tool-protect")
+                                    .ghost()
+                                    .label("Protect…")
+                                    .on_click(cx.listener(|workspace, _, window, cx| {
+                                        workspace.begin_protect_tool(window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("tool-unlock")
+                                    .ghost()
+                                    .label("Unlock…")
+                                    .on_click(cx.listener(|workspace, _, window, cx| {
+                                        workspace.begin_unlock_tool(window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("tool-page-numbers")
+                                    .ghost()
+                                    .label("Page numbers…")
+                                    .on_click(cx.listener(|workspace, _, window, cx| {
+                                        workspace.start_page_numbers_tool(window, cx)
+                                    })),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("tool-watermark")
+                                    .ghost()
+                                    .label("Watermark…")
+                                    .on_click(cx.listener(|workspace, _, window, cx| {
+                                        workspace.start_watermark_tool(window, cx)
+                                    })),
+                            )
+                            .child(Button::new("tool-crop").ghost().label("Crop…").on_click(
+                                cx.listener(|workspace, _, window, cx| {
+                                    workspace.start_crop_tool(window, cx)
+                                }),
+                            ))
+                            .child(
+                                Button::new("tool-repair")
+                                    .ghost()
+                                    .label("Repair…")
+                                    .on_click(cx.listener(|workspace, _, window, cx| {
+                                        workspace.start_repair_tool(window, cx)
+                                    })),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("tool-text")
+                                    .ghost()
+                                    .label("PDF → Text…")
+                                    .on_click(cx.listener(|workspace, _, window, cx| {
+                                        workspace.start_text_tool(false, window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("tool-markdown")
+                                    .ghost()
+                                    .label("PDF → Markdown…")
+                                    .on_click(cx.listener(|workspace, _, window, cx| {
+                                        workspace.start_text_tool(true, window, cx)
+                                    })),
+                            ),
+                    )
+                    .child(
+                        h_flex().justify_end().child(
+                            Button::new("tools-done")
+                                .label("Done")
+                                .on_click(cx.listener(|workspace, _, _, cx| {
+                                    workspace.active_dialog = None;
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+            }
+            WorkspaceDialog::ToolPassword => v_flex()
+                .w(px(360.0))
+                .gap_3()
+                .p_5()
+                .child(
+                    Label::new(match workspace.tool_password_action {
+                        Some(super::tools::ToolPasswordAction::Protect) => "Protect PDF",
+                        Some(super::tools::ToolPasswordAction::Unlock) => "Unlock PDF",
+                        Some(super::tools::ToolPasswordAction::Repair) => "Repair PDF",
+                        None => "PDF password",
+                    })
+                    .text_color(theme::primary_text()),
+                )
+                .child(div().text_sm().text_color(theme::secondary_text()).child(
+                    match workspace.tool_password_action {
+                        Some(super::tools::ToolPasswordAction::Protect) => {
+                            "Set a user password for a protected copy."
+                        }
+                        Some(super::tools::ToolPasswordAction::Unlock) => {
+                            "Enter the password for the currently open PDF."
+                        }
+                        Some(super::tools::ToolPasswordAction::Repair) => {
+                            "Enter the password for the currently open PDF."
+                        }
+                        None => "Enter a PDF password.",
+                    },
+                ))
+                .child(Input::new(&workspace.tool_password_input).mask_toggle())
+                .child(
+                    h_flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("tool-password-cancel")
+                                .ghost()
+                                .label("Cancel")
+                                .on_click(cx.listener(|workspace, _, _, cx| {
+                                    workspace.tool_password_action = None;
+                                    workspace.active_dialog = Some(WorkspaceDialog::Tools);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("tool-password-submit")
+                                .label("Continue…")
+                                .on_click(cx.listener(|workspace, _, window, cx| {
+                                    workspace.submit_tool_password(window, cx)
                                 })),
                         ),
                 ),

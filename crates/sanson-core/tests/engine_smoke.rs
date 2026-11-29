@@ -580,6 +580,8 @@ fn protection_uses_aes_256_revision_6_and_unlocks_only_with_the_password() {
     let source_path = directory.path().join("security-source.pdf");
     let protected_path = directory.path().join("protected.pdf");
     let unlocked_path = directory.path().join("unlocked.pdf");
+    let staged_protected_path = directory.path().join("staged-protected.pdf");
+    let staged_unlocked_path = directory.path().join("staged-unlocked.pdf");
     write_test_pdf(&source_path, &[(612, 792)]);
 
     protect_pdf(
@@ -630,10 +632,28 @@ fn protection_uses_aes_256_revision_6_and_unlocks_only_with_the_password() {
     let protected = block_on(engine.open(protected_path, Some("sanson-test-password".to_owned())))
         .expect("PDFium should open AES-256 R6 output");
     assert!(protected.encrypted);
+    block_on(engine.save(protected.id, staged_protected_path.clone()))
+        .expect("the opened protected PDF should stage to a temporary copy");
+    let staged_bytes =
+        std::fs::read(&staged_protected_path).expect("staged PDF should be readable");
+    assert!(
+        String::from_utf8_lossy(&staged_bytes).contains("/AESV3"),
+        "staging a protected PDF should preserve its encryption"
+    );
+    unlock_pdf(
+        &staged_protected_path,
+        &staged_unlocked_path,
+        "sanson-test-password",
+    )
+    .expect("staged protected PDF should unlock with the same password");
+    let staged_unlocked = block_on(engine.open(staged_unlocked_path, None))
+        .expect("staged unlocked output should no longer need a password");
     let unlocked = block_on(engine.open(unlocked_path, None))
         .expect("unlocked output should no longer need a password");
     assert!(!unlocked.encrypted);
+    assert!(!staged_unlocked.encrypted);
     block_on(engine.close(protected.id)).expect("protected PDF should close");
+    block_on(engine.close(staged_unlocked.id)).expect("staged unlocked PDF should close");
     block_on(engine.close(unlocked.id)).expect("unlocked PDF should close");
 }
 
