@@ -2219,31 +2219,9 @@ fn write_recent_files(paths: &[PathBuf]) {
     let _ = fs::write(file_path, bytes);
 }
 
-impl Render for Workspace {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        for image in self.retired_images.drain(..) {
-            let _ = window.drop_image(image);
-        }
-
-        let close_view = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_, app| {
-            close_view
-                .update(app, |workspace, cx| {
-                    if workspace
-                        .document
-                        .as_ref()
-                        .is_some_and(|document| document.dirty)
-                    {
-                        workspace.pending_action = Some(PendingAction::Close);
-                        cx.notify();
-                        false
-                    } else {
-                        true
-                    }
-                })
-                .unwrap_or(true)
-        });
-
+impl Workspace {
+    #[inline(never)]
+    fn render_primary_toolbar(&mut self, cx: &mut Context<Self>) -> Div {
         let open_button = Button::new("open-pdf")
             .label("Open PDF")
             .on_click(cx.listener(|workspace, _, window, cx| workspace.open_dialog(window, cx)));
@@ -2319,7 +2297,11 @@ impl Render for Workspace {
                     .child(indicator),
             );
         }
+        toolbar
+    }
 
+    #[inline(never)]
+    fn render_operations_toolbar(&mut self, cx: &mut Context<Self>) -> Div {
         let mut operations_toolbar = h_flex()
             .w_full()
             .h(px(42.0))
@@ -2328,70 +2310,66 @@ impl Render for Workspace {
             .px_2()
             .bg(theme::chrome_tint());
         if self.document.is_some() {
-            operations_toolbar = operations_toolbar
-                .child(
-                    div()
-                        .mr_1()
-                        .text_xs()
-                        .text_color(theme::secondary_text())
-                        .child(format!("{} selected", self.selected_pages.len())),
-                )
-                .child(
-                    Button::new("delete-pages")
-                        .ghost()
-                        .label("Delete")
-                        .on_click(cx.listener(|workspace, _, window, cx| {
-                            workspace.delete_selected_pages(window.window_handle(), cx)
-                        })),
-                )
-                .child(
-                    Button::new("rotate-left")
-                        .ghost()
-                        .label("↶")
-                        .on_click(cx.listener(|workspace, _, window, cx| {
-                            workspace.rotate_selected_pages(-90, window.window_handle(), cx)
-                        })),
-                )
-                .child(
-                    Button::new("rotate-right")
-                        .ghost()
-                        .label("↷")
-                        .on_click(cx.listener(|workspace, _, window, cx| {
-                            workspace.rotate_selected_pages(90, window.window_handle(), cx)
-                        })),
-                )
-                .child(
-                    Button::new("extract-pages")
-                        .ghost()
-                        .label("Extract…")
-                        .on_click(
-                            cx.listener(|workspace, _, _, cx| workspace.open_extract_dialog(cx)),
-                        ),
-                )
-                .child(
-                    Button::new("merge-pdf").ghost().label("Merge…").on_click(
-                        cx.listener(|workspace, _, _, cx| workspace.open_merge_dialog(cx)),
-                    ),
-                )
-                .child(Button::new("save-pdf").ghost().label("Save").on_click(
-                    cx.listener(|workspace, _, window, cx| workspace.save_current(window, cx)),
-                ))
-                .child(
-                    Button::new("save-pdf-as")
-                        .ghost()
-                        .label("Save As…")
-                        .on_click(cx.listener(|workspace, _, window, cx| {
-                            workspace.save_as(window, false, cx)
-                        })),
-                );
-            operations_toolbar = operations_toolbar.child(
-                Button::new("pdf-tools")
-                    .ghost()
-                    .label("Tools…")
-                    .on_click(cx.listener(|workspace, _, _, cx| workspace.open_tools_dialog(cx))),
-            );
             operations_toolbar =
                 operations_toolbar
+                    .child(
+                        div()
+                            .mr_1()
+                            .text_xs()
+                            .text_color(theme::secondary_text())
+                            .child(format!("{} selected", self.selected_pages.len())),
+                    )
+                    .child(
+                        Button::new("delete-pages")
+                            .ghost()
+                            .label("Delete")
+                            .on_click(cx.listener(|workspace, _, window, cx| {
+                                workspace.delete_selected_pages(window.window_handle(), cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("rotate-left")
+                            .ghost()
+                            .label("↶")
+                            .on_click(cx.listener(|workspace, _, window, cx| {
+                                workspace.rotate_selected_pages(-90, window.window_handle(), cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("rotate-right")
+                            .ghost()
+                            .label("↷")
+                            .on_click(cx.listener(|workspace, _, window, cx| {
+                                workspace.rotate_selected_pages(90, window.window_handle(), cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("extract-pages")
+                            .ghost()
+                            .label("Extract…")
+                            .on_click(
+                                cx.listener(|workspace, _, _, cx| {
+                                    workspace.open_extract_dialog(cx)
+                                }),
+                            ),
+                    )
+                    .child(Button::new("merge-pdf").ghost().label("Merge…").on_click(
+                        cx.listener(|workspace, _, _, cx| workspace.open_merge_dialog(cx)),
+                    ))
+                    .child(Button::new("save-pdf").ghost().label("Save").on_click(
+                        cx.listener(|workspace, _, window, cx| workspace.save_current(window, cx)),
+                    ))
+                    .child(
+                        Button::new("save-pdf-as")
+                            .ghost()
+                            .label("Save As…")
+                            .on_click(cx.listener(|workspace, _, window, cx| {
+                                workspace.save_as(window, false, cx)
+                            })),
+                    )
+                    .child(Button::new("pdf-tools").ghost().label("Tools…").on_click(
+                        cx.listener(|workspace, _, _, cx| workspace.open_tools_dialog(cx)),
+                    ))
                     .child(
                         Button::new("import-signature")
                             .ghost()
@@ -2452,18 +2430,59 @@ impl Render for Workspace {
                 );
             }
         }
+        operations_toolbar
+    }
 
+    #[inline(never)]
+    fn render_document_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let sidebar = self.sidebar(cx);
         let viewer = self.viewer(window, cx);
-        let body = h_flex()
+        h_flex()
             .flex_1()
             .min_h_0()
             .items_stretch()
             .child(sidebar)
-            .child(viewer);
+            .child(viewer)
+    }
 
+    #[inline(never)]
+    fn render_root_shell(
+        &mut self,
+        toolbar: Div,
+        operations_toolbar: Div,
+        body: Div,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let dirty = self
+            .document
+            .as_ref()
+            .is_some_and(|document| document.dirty);
+        let title = if dirty {
+            "Sanson PDF •"
+        } else {
+            "Sanson PDF"
+        };
+        let event_listener = self.render_zoom_capture(cx);
+        v_flex()
+            .size_full()
+            .bg(theme::chrome_tint())
+            .child(event_listener)
+            .child(
+                TitleBar::new().bg(theme::chrome_tint()).child(
+                    h_flex()
+                        .w_full()
+                        .child(Label::new(title).text_color(theme::primary_text())),
+                ),
+            )
+            .child(toolbar)
+            .child(operations_toolbar)
+            .child(body)
+    }
+
+    #[inline(never)]
+    fn render_zoom_capture(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let zoom_view = cx.entity().downgrade();
-        let event_listener = canvas(
+        canvas(
             |_, _, _| (),
             move |_, _, window, _| {
                 let zoom_view = zoom_view.clone();
@@ -2489,36 +2508,12 @@ impl Render for Workspace {
         .top_0()
         .left_0()
         .w(px(0.0))
-        .h(px(0.0));
+        .h(px(0.0))
+        .into_any_element()
+    }
 
-        let mut root = v_flex()
-            .id("sanson-workspace")
-            .size_full()
-            .track_focus(&self.focus_handle)
-            .bg(theme::chrome_tint())
-            .child(event_listener)
-            .child(
-                TitleBar::new().bg(theme::chrome_tint()).child(
-                    h_flex().w_full().child(
-                        Label::new(
-                            if self
-                                .document
-                                .as_ref()
-                                .is_some_and(|document| document.dirty)
-                            {
-                                "Sanson PDF •"
-                            } else {
-                                "Sanson PDF"
-                            },
-                        )
-                        .text_color(theme::primary_text()),
-                    ),
-                ),
-            )
-            .child(toolbar)
-            .child(operations_toolbar)
-            .child(body);
-
+    #[inline(never)]
+    fn attach_root_interactions(&mut self, mut root: Div, cx: &mut Context<Self>) -> Div {
         let drop_view = cx.entity().downgrade();
         root = root.on_drop::<gpui_kit::ExternalPaths>(move |paths, _, app| {
             if let Some(path) = paths.paths().first().cloned() {
@@ -2527,7 +2522,6 @@ impl Render for Workspace {
                     .ok();
             }
         });
-
         for overlay in dialogs::render(self, cx) {
             root = root.child(overlay);
         }
@@ -2577,6 +2571,41 @@ impl Render for Workspace {
     }
 }
 
+impl Render for Workspace {
+    #[inline(never)]
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        for image in self.retired_images.drain(..) {
+            let _ = window.drop_image(image);
+        }
+
+        let close_view = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, app| {
+            close_view
+                .update(app, |workspace, cx| {
+                    if workspace
+                        .document
+                        .as_ref()
+                        .is_some_and(|document| document.dirty)
+                    {
+                        workspace.pending_action = Some(PendingAction::Close);
+                        cx.notify();
+                        false
+                    } else {
+                        true
+                    }
+                })
+                .unwrap_or(true)
+        });
+
+        let toolbar = self.render_primary_toolbar(cx);
+        let operations_toolbar = self.render_operations_toolbar(cx);
+        let body = self.render_document_body(window, cx);
+        let root = self.render_root_shell(toolbar, operations_toolbar, body, cx);
+        self.attach_root_interactions(root, cx)
+            .id("sanson-workspace")
+            .track_focus(&self.focus_handle)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::page_order_after_drop;
