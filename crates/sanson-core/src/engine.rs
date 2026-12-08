@@ -231,6 +231,12 @@ impl Engine {
     }
 
     pub async fn close(&self, doc: DocId) -> Result<(), PdfError> {
+        self.queue_close(doc)?
+            .await
+            .map_err(|_| PdfError::WorkerStopped)
+    }
+
+    pub(crate) fn queue_close(&self, doc: DocId) -> Result<oneshot::Receiver<()>, PdfError> {
         if let Ok(mut versions) = self.render_versions.lock() {
             versions.retain(|(version_doc, _, _), _| *version_doc != doc);
         }
@@ -238,7 +244,31 @@ impl Engine {
         self.tx
             .send(Command::Close { doc, reply })
             .map_err(|_| PdfError::WorkerStopped)?;
-        response.await.map_err(|_| PdfError::WorkerStopped)
+        Ok(response)
+    }
+
+    pub(crate) async fn edit_with_snapshot(
+        &self,
+        doc: DocId,
+        edit: crate::PageEdit,
+    ) -> Result<(DocMeta, Vec<u8>), PdfError> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::EditWithSnapshot { doc, edit, reply })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        response.await.map_err(|_| PdfError::WorkerStopped)?
+    }
+
+    pub(crate) async fn restore_snapshot(
+        &self,
+        doc: DocId,
+        bytes: Vec<u8>,
+    ) -> Result<(DocMeta, Vec<u8>), PdfError> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Command::RestoreSnapshot { doc, bytes, reply })
+            .map_err(|_| PdfError::WorkerStopped)?;
+        response.await.map_err(|_| PdfError::WorkerStopped)?
     }
 
     pub async fn delete_pages(&self, doc: DocId, pages: Vec<u32>) -> Result<DocMeta, PdfError> {

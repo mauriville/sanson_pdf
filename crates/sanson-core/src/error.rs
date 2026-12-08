@@ -32,6 +32,12 @@ pub enum PdfError {
     InvalidPageOrder,
     #[error("rotation must be a non-zero multiple of 90 degrees")]
     InvalidRotation,
+    #[error("encrypted PDFs are read-only; open an unlocked copy to edit pages")]
+    EncryptedEditing,
+    #[error("there is no edit to undo or redo")]
+    NoHistory,
+    #[error("choose an output file other than the open PDF")]
+    OutputIsSource,
     #[error("page insertion index {index} is outside the document ({page_count} pages)")]
     InvalidInsertIndex { index: u32, page_count: u32 },
     #[error("invalid page range: {0}")]

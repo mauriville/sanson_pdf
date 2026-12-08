@@ -1,5 +1,6 @@
 //! PDF operations for Sanson PDF. This crate intentionally has no UI dependency.
 
+mod document_session;
 mod engine;
 mod error;
 mod forms;
@@ -11,6 +12,7 @@ mod signature;
 pub mod tools;
 mod worker;
 
+pub use document_session::{DocumentSession, PageEdit, SessionInfo};
 pub use engine::{Bitmap, DocId, DocMeta, Engine, PageSize, RenderTicket};
 pub use error::PdfError;
 pub use forms::{FieldId, FieldValue, FormField, FormFieldKind, FormFieldOption};

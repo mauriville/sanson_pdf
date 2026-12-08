@@ -56,7 +56,7 @@ swift test --package-path apple/SansonCore
 The package targets macOS 14 and later. The smoke test uses the repository's
 PDFium library and sample PDF.
 
-To build the native, read-only SwiftUI viewer, install XcodeGen (`brew install
+To build the native SwiftUI app, install XcodeGen (`brew install
 xcodegen`) and run:
 
 ```sh
@@ -64,9 +64,10 @@ cargo run -p xtask -- mac-app
 open "target/apple-app/Build/Products/Debug/Sanson PDF.app"
 ```
 
-The viewer opens PDFs in native document windows and supports thumbnails,
-page navigation, and zoom. Use the GPUI app for editing and PDF tools during
-the migration.
+The Mac app supports thumbnails, zoom, and page editing with undo and redo.
+Use the thumbnail sidebar to select, reorder, rotate, delete, or extract pages,
+or use the Page menu to insert another PDF. Encrypted documents open read-only.
+Use the GPUI app for forms, signatures, and PDF tools during the migration.
 
 ## App icons
 

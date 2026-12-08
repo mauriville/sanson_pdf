@@ -122,6 +122,101 @@ pub struct DocumentInfo {
     pub encrypted: bool,
 }
 
+impl From<sanson_core::DocMeta> for DocumentInfo {
+    fn from(meta: sanson_core::DocMeta) -> Self {
+        Self {
+            id: meta.id,
+            page_count: meta.page_count,
+            page_sizes: meta
+                .page_sizes
+                .into_iter()
+                .map(|size| PageSize {
+                    width_pt: size.width_pt,
+                    height_pt: size.height_pt,
+                })
+                .collect(),
+            dirty: meta.dirty,
+            encrypted: meta.encrypted,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct SessionInfo {
+    pub document: DocumentInfo,
+    pub revision: u64,
+    pub undo_label: Option<String>,
+    pub redo_label: Option<String>,
+}
+
+impl From<sanson_core::SessionInfo> for SessionInfo {
+    fn from(info: sanson_core::SessionInfo) -> Self {
+        Self {
+            document: info.document.into(),
+            revision: info.revision,
+            undo_label: info.undo_label.map(str::to_owned),
+            redo_label: info.redo_label.map(str::to_owned),
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum PageEdit {
+    Delete { pages: Vec<u32> },
+    Rotate { pages: Vec<u32>, degrees: i32 },
+    Reorder { order: Vec<u32> },
+    Merge { other: String, insert_at: u32 },
+}
+
+#[derive(uniffi::Object)]
+pub struct DocumentSession {
+    session: sanson_core::DocumentSession,
+}
+
+#[uniffi::export]
+impl DocumentSession {
+    pub fn info(&self) -> SessionInfo {
+        self.session.info().into()
+    }
+
+    pub fn apply(&self, edit: PageEdit) -> Result<SessionInfo, SansonError> {
+        let edit = match edit {
+            PageEdit::Delete { pages } => sanson_core::PageEdit::Delete { pages },
+            PageEdit::Rotate { pages, degrees } => sanson_core::PageEdit::Rotate { pages, degrees },
+            PageEdit::Reorder { order } => sanson_core::PageEdit::Reorder { order },
+            PageEdit::Merge { other, insert_at } => sanson_core::PageEdit::Merge {
+                other: PathBuf::from(other),
+                insert_at,
+            },
+        };
+        Ok(self.session.apply(edit)?.into())
+    }
+
+    pub fn undo(&self) -> Result<SessionInfo, SansonError> {
+        Ok(self.session.undo()?.into())
+    }
+
+    pub fn redo(&self) -> Result<SessionInfo, SansonError> {
+        Ok(self.session.redo()?.into())
+    }
+
+    pub fn extract(&self, pages: Vec<u32>, path: String) -> Result<(), SansonError> {
+        Ok(self.session.extract(pages, PathBuf::from(path))?)
+    }
+
+    pub fn save(&self, path: String) -> Result<SessionInfo, SansonError> {
+        Ok(self.session.save(PathBuf::from(path))?.into())
+    }
+
+    pub fn write_copy(&self, path: String) -> Result<u64, SansonError> {
+        Ok(self.session.write_copy(PathBuf::from(path))?)
+    }
+
+    pub fn mark_saved(&self, content: u64, path: String) {
+        self.session.mark_saved(content, PathBuf::from(path));
+    }
+}
+
 #[derive(uniffi::Record)]
 pub struct PageBitmap {
     pub width: u32,
@@ -199,21 +294,22 @@ impl PdfEngine {
         path: String,
         password: Option<String>,
     ) -> Result<DocumentInfo, SansonError> {
-        let meta = self.engine.open(PathBuf::from(path), password).await?;
-        Ok(DocumentInfo {
-            id: meta.id,
-            page_count: meta.page_count,
-            page_sizes: meta
-                .page_sizes
-                .into_iter()
-                .map(|size| PageSize {
-                    width_pt: size.width_pt,
-                    height_pt: size.height_pt,
-                })
-                .collect(),
-            dirty: meta.dirty,
-            encrypted: meta.encrypted,
-        })
+        Ok(self
+            .engine
+            .open(PathBuf::from(path), password)
+            .await?
+            .into())
+    }
+
+    pub async fn open_session(
+        &self,
+        path: String,
+        password: Option<String>,
+    ) -> Result<Arc<DocumentSession>, SansonError> {
+        let session =
+            sanson_core::DocumentSession::open(self.engine.clone(), PathBuf::from(path), password)
+                .await?;
+        Ok(Arc::new(DocumentSession { session }))
     }
 
     /// Page indices are zero-based. Starting a request supersedes an older

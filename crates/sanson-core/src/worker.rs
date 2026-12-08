@@ -15,8 +15,9 @@ use pdfium_render::prelude::{
 };
 
 use crate::{
-    Bitmap, DocId, DocMeta, FieldId, FieldValue, FormField, PageSize, PdfError, RenderTicket,
-    engine::ExtractedTextLine, forms, geometry::UiRect, loader::bind_pdfium, signature,
+    Bitmap, DocId, DocMeta, FieldId, FieldValue, FormField, PageEdit, PageSize, PdfError,
+    RenderTicket, engine::ExtractedTextLine, forms, geometry::UiRect, loader::bind_pdfium,
+    signature,
 };
 
 pub(super) enum Command {
@@ -75,6 +76,16 @@ pub(super) enum Command {
         doc: DocId,
         path: PathBuf,
         reply: oneshot::Sender<Result<(), PdfError>>,
+    },
+    EditWithSnapshot {
+        doc: DocId,
+        edit: PageEdit,
+        reply: oneshot::Sender<Result<(DocMeta, Vec<u8>), PdfError>>,
+    },
+    RestoreSnapshot {
+        doc: DocId,
+        bytes: Vec<u8>,
+        reply: oneshot::Sender<Result<(DocMeta, Vec<u8>), PdfError>>,
     },
     FormFields {
         doc: DocId,
@@ -226,6 +237,22 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
             }
             Command::Save { doc, path, reply } => {
                 let result = save_document(&documents, doc, &path);
+                let _ = reply.send(result);
+            }
+            Command::EditWithSnapshot { doc, edit, reply } => {
+                let result = edit_with_snapshot(pdfium, &mut documents, doc, edit);
+                let _ = reply.send(result);
+            }
+            Command::RestoreSnapshot { doc, bytes, reply } => {
+                let result = (|| {
+                    let previous = snapshot(&documents, doc)?;
+                    let restored = pdfium
+                        .load_pdf_from_byte_vec(bytes, None)
+                        .map_err(map_open_error)?;
+                    let meta = document_meta(doc, &restored, true)?;
+                    documents.insert(doc, restored);
+                    Ok((meta, previous))
+                })();
                 let _ = reply.send(result);
             }
             Command::FormFields { doc, reply } => {
@@ -567,8 +594,8 @@ fn rotate_pages(
             .rotation()
             .map_err(|error| PdfError::Pdfium(error.to_string()))?
             .as_degrees() as i32
-            + degrees)
-            .rem_euclid(360);
+            + degrees.rem_euclid(360))
+        .rem_euclid(360);
         let rotation = match rotation {
             0 => PdfPageRenderRotation::None,
             90 => PdfPageRenderRotation::Degrees90,
@@ -681,9 +708,113 @@ fn save_document(
     doc: DocId,
     path: &Path,
 ) -> Result<(), PdfError> {
-    let document = documents.get(&doc).ok_or(PdfError::UnknownDocument(doc))?;
-    let bytes = document.save_to_bytes().map_err(map_pdfium_error)?;
-    save_bytes_atomically(path, &bytes)
+    save_bytes_atomically(path, &snapshot(documents, doc)?)
+}
+
+fn snapshot(documents: &HashMap<DocId, PdfDocument<'_>>, doc: DocId) -> Result<Vec<u8>, PdfError> {
+    documents
+        .get(&doc)
+        .ok_or(PdfError::UnknownDocument(doc))?
+        .save_to_bytes()
+        .map_err(map_pdfium_error)
+}
+
+fn edit_with_snapshot<'a>(
+    pdfium: &'a Pdfium,
+    documents: &mut HashMap<DocId, PdfDocument<'a>>,
+    doc: DocId,
+    edit: PageEdit,
+) -> Result<(DocMeta, Vec<u8>), PdfError> {
+    let previous = snapshot(documents, doc)?;
+    if let PageEdit::Reorder { order } = edit {
+        let bytes = reorder_snapshot(&previous, &order)?;
+        let replacement = pdfium
+            .load_pdf_from_byte_vec(bytes, None)
+            .map_err(map_open_error)?;
+        let meta = document_meta(doc, &replacement, true)?;
+        documents.insert(doc, replacement);
+        return Ok((meta, previous));
+    }
+    let working = pdfium
+        .load_pdf_from_byte_vec(previous.clone(), None)
+        .map_err(map_open_error)?;
+    let original = documents
+        .insert(doc, working)
+        .ok_or(PdfError::UnknownDocument(doc))?;
+    // Keep the original alive until the edit and its metadata are both valid.
+    let result = match edit {
+        PageEdit::Delete { pages } => delete_pages(documents, doc, pages),
+        PageEdit::Rotate { pages, degrees } => rotate_pages(documents, doc, pages, degrees),
+        PageEdit::Reorder { .. } => unreachable!("reordering was handled before staging"),
+        PageEdit::Merge { other, insert_at } => {
+            merge_from(pdfium, documents, doc, other, insert_at)
+        }
+    };
+    match result {
+        Ok(meta) => Ok((meta, previous)),
+        Err(error) => {
+            documents.insert(doc, original);
+            Err(error)
+        }
+    }
+}
+
+/// Preserve page object identities and the catalog when rearranging the page tree.
+fn reorder_snapshot(bytes: &[u8], order: &[u32]) -> Result<Vec<u8>, PdfError> {
+    use lopdf::{Document, Object};
+
+    let pdf_error = |error: lopdf::Error| PdfError::Pdfium(error.to_string());
+    let mut pdf = Document::load_mem(bytes).map_err(pdf_error)?;
+    let pages: Vec<_> = pdf.get_pages().into_values().collect();
+    let count = u32::try_from(pages.len()).map_err(|_| PdfError::InvalidPageOrder)?;
+    let indices = validate_page_selection(order, count)?;
+    if indices.len() != pages.len() {
+        return Err(PdfError::InvalidPageOrder);
+    }
+    let root = pdf
+        .catalog()
+        .and_then(|catalog| catalog.get(b"Pages"))
+        .and_then(Object::as_reference)
+        .map_err(pdf_error)?;
+    for &page in &pages {
+        // A page moved out of its original branch must keep inherited attributes.
+        let page_dictionary = pdf.get_dictionary(page).map_err(pdf_error)?;
+        let mut inherited = lopdf::Dictionary::new();
+        let mut ancestor = page_dictionary;
+        let mut visited = HashSet::new();
+        while let Ok(parent) = ancestor.get(b"Parent").and_then(Object::as_reference) {
+            if !visited.insert(parent) {
+                return Err(PdfError::Pdfium(
+                    "the PDF page tree contains a cycle".to_owned(),
+                ));
+            }
+            ancestor = pdf.get_dictionary(parent).map_err(pdf_error)?;
+            for key in [b"Resources".as_slice(), b"MediaBox", b"CropBox", b"Rotate"] {
+                if !page_dictionary.has(key)
+                    && !inherited.has(key)
+                    && let Ok(value) = ancestor.get(key)
+                {
+                    inherited.set(key, value.clone());
+                }
+            }
+        }
+        let page = pdf.get_dictionary_mut(page).map_err(pdf_error)?;
+        for (key, value) in inherited {
+            page.set(key, value);
+        }
+        page.set("Parent", Object::Reference(root));
+    }
+    let kids = indices
+        .into_iter()
+        .map(|index| Object::Reference(pages[index as usize]))
+        .collect::<Vec<_>>();
+    let root = pdf.get_dictionary_mut(root).map_err(pdf_error)?;
+    root.set("Kids", Object::Array(kids));
+    root.set("Count", i64::from(count));
+    let mut output = Vec::new();
+    pdf.save_to(&mut output)
+        .map_err(|error| PdfError::Io(error.to_string()))?;
+    Ok(output)
 }
 
 fn save_bytes_atomically(path: &Path, bytes: &[u8]) -> Result<(), PdfError> {

@@ -75,7 +75,9 @@ final class PageScrollView: NSScrollView {
     init(model: ViewerModel, document: DocumentInfo) {
         self.model = model
         sizes = document.pageSizes
-        let layout = PageLayout(pages: document.pageSizes, zoom: 1, gap: Self.gap)
+        zoom = model.zoom
+        currentPage = model.currentPage
+        let layout = PageLayout(pages: document.pageSizes, zoom: model.zoom, gap: Self.gap)
         pageLayout = layout
         frames = layout.frames()
         super.init(frame: .zero)
@@ -97,7 +99,9 @@ final class PageScrollView: NSScrollView {
         guard !updating else { return }
         if !fittedInitially, contentSize.width > 100, !frames.isEmpty {
             fittedInitially = true
-            perform(.fitWidth)
+            resizeDesk()
+            if model?.revision == 0 { perform(.fitWidth) }
+            else { jump(to: currentPage) }
         }
         refresh()
     }
@@ -177,7 +181,7 @@ final class PageScrollView: NSScrollView {
         scroll(to: CGPoint(x: frame.minX + frame.width * fraction.x - offset.x,
                            y: frame.minY + frame.height * fraction.y - offset.y))
         Task { [weak self] in
-            guard let self else { return }
+            guard let self, model?.canvas === self else { return }
             model?.zoom = zoom
         }
     }
@@ -220,7 +224,7 @@ final class PageScrollView: NSScrollView {
         if selected != currentPage {
             currentPage = selected
             Task { [weak self] in
-                guard let self else { return }
+                guard let self, model?.canvas === self else { return }
                 model?.currentPage = currentPage
             }
         }

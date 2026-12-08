@@ -26,7 +26,26 @@ enum SansonApp {
         let recent = addMenu("Open Recent", to: file)
         recent.delegate = delegate
         file.addItem(.separator())
+        file.addItem(withTitle: "Save", action: #selector(ViewerWindow.savePDF(_:)), keyEquivalent: "s")
+        let saveAs = file.addItem(withTitle: "Save As…", action: #selector(ViewerWindow.savePDFAs(_:)), keyEquivalent: "s")
+        saveAs.keyEquivalentModifierMask = [.command, .shift]
+        file.addItem(withTitle: "Duplicate", action: #selector(ViewerWindow.duplicatePDF(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Revert to Saved…", action: #selector(ViewerWindow.revertPDF(_:)), keyEquivalent: "")
+        file.addItem(.separator())
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+
+        let edit = addMenu("Edit", to: bar)
+        edit.addItem(withTitle: "Undo", action: #selector(ViewerWindow.undoPageEdit(_:)), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: #selector(ViewerWindow.redoPageEdit(_:)), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+
+        let page = addMenu("Page", to: bar)
+        page.addItem(withTitle: "Rotate Left", action: #selector(ViewerWindow.rotateLeft(_:)), keyEquivalent: "[")
+        page.addItem(withTitle: "Rotate Right", action: #selector(ViewerWindow.rotateRight(_:)), keyEquivalent: "]")
+        page.addItem(withTitle: "Delete Pages", action: #selector(ViewerWindow.deletePages(_:)), keyEquivalent: "")
+        page.addItem(.separator())
+        page.addItem(withTitle: "Extract Pages…", action: #selector(ViewerWindow.extractPages(_:)), keyEquivalent: "")
+        page.addItem(withTitle: "Insert PDF…", action: #selector(ViewerWindow.insertPDF(_:)), keyEquivalent: "")
 
         let view = addMenu("View", to: bar)
         view.addItem(withTitle: "Zoom In", action: #selector(ViewerWindow.zoomIn(_:)), keyEquivalent: "+")
@@ -86,6 +105,7 @@ func openPDF(at url: URL) {
 @MainActor
 final class ViewerWindow: NSWindow {
     let model: ViewerModel
+    private var document: NSDocument? { windowController?.document as? NSDocument }
 
     init(model: ViewerModel) {
         self.model = model
@@ -106,4 +126,51 @@ final class ViewerWindow: NSWindow {
     @objc func fitWidth(_ sender: Any?) { model.command = .fitWidth }
     @objc func fitPage(_ sender: Any?) { model.command = .fitPage }
     @objc func goToPage(_ sender: Any?) { model.showPagePicker = model.info != nil }
+    @objc func rotateLeft(_ sender: Any?) { model.apply(.rotate(pages: model.selectedPages, degrees: -90)) }
+    @objc func rotateRight(_ sender: Any?) { model.apply(.rotate(pages: model.selectedPages, degrees: 90)) }
+    @objc func deletePages(_ sender: Any?) {
+        guard model.canDelete else { return }
+        model.apply(.delete(pages: model.selectedPages))
+    }
+    @objc func insertPDF(_ sender: Any?) { model.presentInsert(in: self) }
+    @objc func extractPages(_ sender: Any?) { model.presentExtract(in: self) }
+    @objc func savePDF(_ sender: Any?) { document?.save(sender) }
+    @objc func savePDFAs(_ sender: Any?) { document?.saveAs(sender) }
+    @objc func duplicatePDF(_ sender: Any?) { document?.duplicate(sender) }
+    @objc func undoPageEdit(_ sender: Any?) { document?.undoManager?.undo() }
+    @objc func redoPageEdit(_ sender: Any?) { document?.undoManager?.redo() }
+    @objc func revertPDF(_ sender: Any?) {
+        guard model.canEdit, model.info?.dirty == true, let url = document?.fileURL else { return }
+        let alert = NSAlert()
+        alert.messageText = "Revert to the saved PDF?"
+        alert.informativeText = "Unsaved page edits and undo history will be discarded."
+        alert.addButton(withTitle: "Revert").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        alert.beginSheetModal(for: self) { [weak model, weak document] response in
+            guard response == .alertFirstButtonReturn else { return }
+            model?.revert(to: url) {
+                document?.fileModificationDate = try? url.resourceValues(
+                    forKeys: [.contentModificationDateKey]
+                ).contentModificationDate
+            }
+        }
+    }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(undoPageEdit(_:)):
+            item.title = document?.undoManager?.undoMenuItemTitle ?? "Undo"
+            return document?.undoManager?.canUndo == true
+        case #selector(redoPageEdit(_:)):
+            item.title = document?.undoManager?.redoMenuItemTitle ?? "Redo"
+            return document?.undoManager?.canRedo == true
+        case #selector(deletePages(_:)): return model.canDelete
+        case #selector(rotateLeft(_:)), #selector(rotateRight(_:)),
+             #selector(insertPDF(_:)), #selector(extractPages(_:)),
+             #selector(savePDFAs(_:)), #selector(duplicatePDF(_:)): return model.canEdit
+        case #selector(savePDF(_:)): return model.canEdit && model.info?.dirty == true
+        case #selector(revertPDF(_:)): return model.canEdit && model.info?.dirty == true
+        default: return super.validateMenuItem(item)
+        }
+    }
 }

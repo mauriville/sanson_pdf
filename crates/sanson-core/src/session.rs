@@ -94,10 +94,11 @@ pub fn bounded_render_scale(width_pt: f32, height_pt: f32, zoom: f32, scale_fact
         .max(0.01)
 }
 
-/// Move the selected pages before the target page, keeping their document order.
+/// Move the selected pages before the target page, or append at `page_count`,
+/// keeping their document order.
 /// Returns `None` for invalid drops or when the order would be unchanged.
 pub fn page_order_after_drop(page_count: u32, dragged: &[u32], target: u32) -> Option<Vec<u32>> {
-    if target >= page_count || dragged.is_empty() {
+    if target > page_count || dragged.is_empty() {
         return None;
     }
     let moved = dragged.iter().copied().collect::<BTreeSet<_>>();
@@ -111,7 +112,11 @@ pub fn page_order_after_drop(page_count: u32, dragged: &[u32], target: u32) -> O
     let mut order = (0..page_count)
         .filter(|page| !moved.contains(page))
         .collect::<Vec<_>>();
-    let destination = order.iter().position(|page| *page == target)?;
+    let destination = if target == page_count {
+        order.len()
+    } else {
+        order.iter().position(|page| *page == target)?
+    };
     order.splice(destination..destination, moved);
     order.iter().copied().ne(0..page_count).then_some(order)
 }
@@ -146,6 +151,10 @@ mod tests {
         assert_eq!(
             page_order_after_drop(5, &[3, 1], 4),
             Some(vec![0, 2, 1, 3, 4])
+        );
+        assert_eq!(
+            page_order_after_drop(5, &[3, 1], 5),
+            Some(vec![0, 2, 4, 1, 3])
         );
     }
 

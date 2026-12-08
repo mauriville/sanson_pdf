@@ -19,12 +19,7 @@ final class ViewerTests: XCTestCase {
 
     @MainActor
     func testDocumentWindowOpensLongPDFThroughBundledEngine() async throws {
-        let fixture = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("test-files/multipage-220.pdf")
+        let fixture = fixture(named: "multipage-220.pdf")
         let controller = NSDocumentController.shared
         let type = try controller.typeForContents(of: fixture)
         let document = try controller.makeDocument(withContentsOf: fixture, ofType: type)
@@ -48,5 +43,79 @@ final class ViewerTests: XCTestCase {
         await Task.yield()
         XCTAssertEqual(model.currentPage, 219)
         scroll.cancelRenders()
+    }
+
+    @MainActor
+    func testPageEditUndoAndSafeSaveOverOpenFile() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("working.pdf")
+        try FileManager.default.copyItem(at: fixture(named: "sample.pdf"), to: url)
+
+        let controller = NSDocumentController.shared
+        let type = try controller.typeForContents(of: url)
+        let document = try controller.makeDocument(withContentsOf: url, ofType: type)
+        defer { document.close() }
+        document.makeWindowControllers()
+        let window = try XCTUnwrap(document.windowControllers.first?.window as? ViewerWindow)
+        let model = window.model
+        try await waitForOpen(model)
+        let original = try XCTUnwrap(model.info?.pageSizes.first)
+
+        window.rotateRight(nil)
+        await model.editTask?.value
+        XCTAssertNil(model.actionError)
+        XCTAssertTrue(document.isDocumentEdited)
+        XCTAssertEqual(model.info?.pageSizes.first?.widthPt, original.heightPt)
+        XCTAssertEqual(document.undoManager?.undoActionName, "Rotate Pages")
+        window.undoPageEdit(nil)
+        await model.editTask?.value
+        XCTAssertFalse(document.isDocumentEdited)
+        XCTAssertEqual(model.info?.pageSizes.first, original)
+        window.redoPageEdit(nil)
+        await model.editTask?.value
+        XCTAssertTrue(document.isDocumentEdited)
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            document.save(to: url, ofType: type, for: .saveOperation) { error in
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume() }
+            }
+        }
+        XCTAssertFalse(document.isDocumentEdited)
+        XCTAssertEqual(model.info?.dirty, false)
+        window.undoPageEdit(nil)
+        await model.editTask?.value
+        XCTAssertTrue(document.isDocumentEdited)
+        window.redoPageEdit(nil)
+        await model.editTask?.value
+        XCTAssertFalse(document.isDocumentEdited)
+
+        let reopened = try controller.makeDocument(withContentsOf: url, ofType: type)
+        defer { reopened.close() }
+        reopened.makeWindowControllers()
+        let reopenedWindow = try XCTUnwrap(reopened.windowControllers.first?.window as? ViewerWindow)
+        try await waitForOpen(reopenedWindow.model)
+        XCTAssertEqual(reopenedWindow.model.info?.pageSizes.first?.widthPt, original.heightPt)
+    }
+
+    @MainActor
+    private func waitForOpen(_ model: ViewerModel) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while model.loading && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNotNil(model.info, model.error ?? "")
+    }
+
+    private func fixture(named name: String) -> URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("test-files")
+            .appendingPathComponent(name)
     }
 }

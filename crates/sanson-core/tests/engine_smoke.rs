@@ -7,7 +7,7 @@ use futures::executor::block_on;
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use sanson_core::geometry::UiRect;
 use sanson_core::{
-    Engine, FieldValue, FormFieldKind, PdfError, parse_page_range,
+    DocumentSession, Engine, FieldValue, FormFieldKind, PageEdit, PdfError, parse_page_range,
     tools::{
         CropMargins, ImageFormat as PdfImageFormat, ImagesToPdfOptions, PageFit, PageNumberOptions,
         PageNumberPosition, ProtectOptions, ProtectPermissions, RepairMethod, SplitMode,
@@ -29,6 +29,107 @@ fn test_engine() -> Engine {
     PDFIUM_ENGINE
         .get_or_init(|| Engine::start().expect("PDFium should be installed for smoke tests"))
         .clone()
+}
+
+#[test]
+fn document_session_restores_page_edits_and_tracks_the_saved_content() {
+    let _pdfium_guard = lock_pdfium();
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-files/sample.pdf");
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("open.pdf");
+    let mut source = lopdf::Document::load(&fixture).unwrap();
+    let info = source.add_object(
+        lopdf::dictionary! { "Title" => lopdf::Object::string_literal("Session fixture") },
+    );
+    source.trailer.set("Info", info);
+    source.save(&path).unwrap();
+    let engine = test_engine();
+    let session = block_on(DocumentSession::open(engine.clone(), path.clone(), None)).unwrap();
+    let original = session.info();
+    let rotated = session
+        .apply(PageEdit::Rotate {
+            pages: vec![0],
+            degrees: 90,
+        })
+        .unwrap();
+    assert_ne!(rotated.document.page_sizes, original.document.page_sizes);
+    assert_eq!(rotated.document.id, original.document.id);
+    assert!(rotated.document.dirty);
+    assert!(matches!(
+        session.apply(PageEdit::Delete { pages: vec![0] }),
+        Err(PdfError::CannotDeleteAllPages)
+    ));
+    assert_eq!(session.info().revision, rotated.revision);
+    let undo = session.undo().unwrap();
+    assert!(!undo.document.dirty);
+    assert_eq!(undo.document.page_sizes, original.document.page_sizes);
+    assert_eq!(undo.redo_label, Some("Rotate Pages"));
+    assert_eq!(
+        session.redo().unwrap().document.page_sizes,
+        rotated.document.page_sizes
+    );
+
+    let merged = session
+        .apply(PageEdit::Merge {
+            other: fixture,
+            insert_at: 1,
+        })
+        .unwrap();
+    assert_eq!(merged.document.page_count, 2);
+    assert_eq!(session.undo().unwrap().document.page_count, 1);
+    assert_eq!(session.redo().unwrap().document.page_count, 2);
+    let reordered = session
+        .apply(PageEdit::Reorder { order: vec![1, 0] })
+        .unwrap();
+    assert_eq!(
+        reordered.document.page_sizes[0],
+        original.document.page_sizes[0]
+    );
+    assert_eq!(
+        session.undo().unwrap().document.page_sizes,
+        merged.document.page_sizes
+    );
+    assert_eq!(
+        session.redo().unwrap().document.page_sizes,
+        reordered.document.page_sizes
+    );
+
+    let deleted = session.apply(PageEdit::Delete { pages: vec![0] }).unwrap();
+    assert_eq!(deleted.document.page_sizes, rotated.document.page_sizes);
+    assert_eq!(session.undo().unwrap().document.page_count, 2);
+    assert_eq!(session.redo().unwrap().document.page_count, 1);
+    assert!(matches!(
+        session.extract(vec![0], path.clone()),
+        Err(PdfError::OutputIsSource)
+    ));
+    let extracted = temp.path().join("extracted.pdf");
+    session.extract(vec![0], extracted.clone()).unwrap();
+    assert!(session.info().document.dirty);
+    assert!(!session.save(path.clone()).unwrap().document.dirty);
+    assert!(session.undo().unwrap().document.dirty);
+    assert!(!session.redo().unwrap().document.dirty);
+    let saved_pdf = lopdf::Document::load(&path).unwrap();
+    let info = saved_pdf
+        .trailer
+        .get(b"Info")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    assert_eq!(
+        saved_pdf
+            .get_dictionary(info)
+            .unwrap()
+            .get(b"Title")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        b"Session fixture"
+    );
+    for output in [path, extracted] {
+        let reopened = block_on(engine.open(output, None)).unwrap();
+        assert_eq!(reopened.page_sizes, rotated.document.page_sizes);
+        block_on(engine.close(reopened.id)).unwrap();
+    }
 }
 
 #[test]

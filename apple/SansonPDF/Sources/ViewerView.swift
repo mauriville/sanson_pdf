@@ -18,6 +18,7 @@ struct ViewerView: View {
                         .navigationSplitViewColumnWidth(min: 128, ideal: 164, max: 230)
                 } detail: {
                     PageCanvas(model: model, document: document)
+                        .id("\(document.id):\(model.revision)")
                         .overlay(alignment: .bottom) {
                             controls(count: Int(document.pageCount))
                                 .padding(.bottom, 18)
@@ -29,10 +30,49 @@ struct ViewerView: View {
             }
         }
         .toolbar {
+            if let document = model.info {
+                ToolbarItemGroup(placement: .automatic) {
+                    Button {
+                        model.apply(.rotate(pages: model.selectedPages, degrees: -90))
+                    } label: {
+                        Label("Rotate Left", systemImage: "rotate.left")
+                    }
+                    .help("Rotate Left")
+                    .disabled(!model.canEdit)
+                    Button {
+                        model.presentInsert(in: model.canvas?.window)
+                    } label: {
+                        Label("Insert PDF", systemImage: "doc.badge.plus")
+                    }
+                    .help("Insert PDF")
+                    .disabled(!model.canEdit)
+                    Button(role: .destructive) {
+                        model.apply(.delete(pages: model.selectedPages))
+                    } label: {
+                        Label("Delete Pages", systemImage: "trash")
+                    }
+                    .help("Delete Pages")
+                    .disabled(!model.canDelete)
+                    if document.encrypted {
+                        Image(systemName: "lock")
+                            .help("Encrypted PDF — open an unlocked copy to edit")
+                            .accessibilityLabel("Encrypted PDF, read-only")
+                    }
+                    if model.busy { ProgressView().controlSize(.small).accessibilityLabel("Working on PDF") }
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button(action: openDocument) { Label("Open PDF", systemImage: "folder") }
                     .help("Open PDF")
             }
+        }
+        .alert("Couldn’t complete PDF action", isPresented: Binding(
+            get: { model.actionError != nil },
+            set: { if !$0 { model.actionError = nil } }
+        )) {
+            Button("OK", role: .cancel) { model.actionError = nil }
+        } message: {
+            Text(model.actionError ?? "")
         }
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter { $0.isFileURL && $0.pathExtension.lowercased() == "pdf" }
@@ -115,14 +155,37 @@ struct ViewerView: View {
 
     private func sidebar(_ document: DocumentInfo) -> some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 8) {
-                    ForEach(document.pageSizes.indices, id: \.self) { page in
-                        ThumbnailCell(model: model, page: page, size: document.pageSizes[page])
-                            .id(page)
-                    }
+            List(selection: $model.selection) {
+                ForEach(document.pageSizes.indices, id: \.self) { page in
+                    ThumbnailCell(model: model, page: page, size: document.pageSizes[page])
+                        .tag(page)
+                        .id(page)
                 }
-                .padding(10)
+            }
+            .listStyle(.sidebar)
+            .contextMenu(forSelectionType: Int.self) { selected in
+                let pages = selected.sorted().map(UInt32.init)
+                Button("Rotate Left") { model.apply(.rotate(pages: pages, degrees: -90)) }
+                    .disabled(!model.canEdit || pages.isEmpty)
+                Button("Rotate Right") { model.apply(.rotate(pages: pages, degrees: 90)) }
+                    .disabled(!model.canEdit || pages.isEmpty)
+                Button("Delete Pages", role: .destructive) { model.apply(.delete(pages: pages)) }
+                    .disabled(!model.canEdit || pages.isEmpty || pages.count >= Int(document.pageCount))
+                Divider()
+                Button("Extract Pages…") { model.presentExtract(in: model.canvas?.window, pages: pages) }
+                    .disabled(!model.canEdit || pages.isEmpty)
+                Button("Insert PDF…") { model.presentInsert(in: model.canvas?.window) }
+                    .disabled(!model.canEdit)
+            } primaryAction: { pages in
+                if let page = pages.min() { model.command = .page(page) }
+            }
+            .onDeleteCommand {
+                if model.canDelete { model.apply(.delete(pages: model.selectedPages)) }
+            }
+            .onChange(of: model.selection) {
+                if model.selection.count == 1, let page = model.selection.first {
+                    model.command = .page(page)
+                }
             }
             .accessibilityLabel("Page thumbnails")
             .onChange(of: model.currentPage, initial: true) {
@@ -216,13 +279,12 @@ private struct ThumbnailCell: View {
     let page: Int
     let size: PageSize
     @State private var image: CGImage?
+    @State private var rowHeight: CGFloat = 0
+    @State private var dropTargeted = false
 
-    private var selected: Bool { model.currentPage == page }
+    private var current: Bool { model.currentPage == page }
 
     var body: some View {
-        Button {
-            model.command = .page(page)
-        } label: {
             VStack(spacing: 6) {
                 Rectangle()
                     .fill(.white)
@@ -235,18 +297,34 @@ private struct ThumbnailCell: View {
                     .frame(maxWidth: 110, maxHeight: 128)
                     .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
                 Text("\(page + 1)")
-                    .font(.caption.monospacedDigit().weight(selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .font(.caption.monospacedDigit().weight(current ? .semibold : .regular))
+                    .foregroundStyle(current ? Color.accentColor : Color.secondary)
             }
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
-            .background(selected ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .background(current ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 9))
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
         .accessibilityLabel("Page \(page + 1)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .task {
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 9).strokeBorder(Color.accentColor, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+        }
+        .draggable("\(model.dragID):\(page)")
+        .dropDestination(for: String.self) { items, location in
+            guard let item = items.first, item.hasPrefix("\(model.dragID):"),
+                  let dragged = Int(item.dropFirst(model.dragID.count + 1)),
+                  let info = model.info,
+                  info.pageSizes.indices.contains(dragged) else { return false }
+            let target = location.y < rowHeight / 2 ? page : page + 1
+            return model.reorder(dragged: dragged, before: target)
+        } isTargeted: { targeted in
+            dropTargeted = targeted && model.canEdit
+        }
+        .task(id: model.revision) {
+            image = nil
             let loaded = await model.loadThumbnail(for: page)
             if !Task.isCancelled { image = loaded }
         }
