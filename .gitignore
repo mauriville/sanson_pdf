@@ -3,3 +3,6 @@
 *.dll
 *.dylib
 .DS_Store
+/apple/SansonCore/.build/
+/apple/SansonCore/.swiftpm/
+/apple/SansonCore/Generated/

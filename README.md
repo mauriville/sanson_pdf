@@ -41,6 +41,21 @@ The release bundle currently targets Apple Silicon (`aarch64-apple-darwin`). It 
 signed for local use; distribution outside your Mac requires Developer ID signing and
 notarization.
 
+### SwiftUI migration
+
+`crates/sanson-ffi` exposes the shared Rust PDF engine to Swift through UniFFI.
+Generate the local `apple/SansonCore` Swift package binaries and run its smoke test:
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+./scripts/get-pdfium.sh
+cargo run -p xtask -- apple
+swift test --package-path apple/SansonCore
+```
+
+The package targets macOS 14 and later. The smoke test uses the repository's
+PDFium library and sample PDF. The GPUI desktop app remains the current app.
+
 ## App icons
 
 The editable SVG sources and generated platform icons live in `assets/app-icon/`. Regenerate

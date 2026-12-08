@@ -1,6 +1,6 @@
 mod bundle;
 
-use std::{env, error::Error, fmt::Write as _, fs, path::Path};
+use std::{env, error::Error, fmt::Write as _, fs, path::Path, process::Command};
 
 fn main() -> Result<(), Box<dyn Error>> {
     match env::args().nth(1).as_deref() {
@@ -10,6 +10,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         Some("bundle-mac") => bundle::mac()?,
         Some("bundle-windows") => bundle::windows()?,
+        Some("apple") => {
+            let script =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/build-apple-core.sh");
+            let status = Command::new("bash").arg(script).status()?;
+            if !status.success() {
+                return Err(format!("Apple core build failed: {status}").into());
+            }
+        }
         Some("gen-form-fixture") => {
             let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../test-files/form-sample.pdf");
             write_form_fixture(&path)?;
@@ -19,6 +27,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             eprintln!("Usage: cargo run -p xtask -- icons");
             eprintln!("Usage: cargo run -p xtask -- bundle-mac");
             eprintln!("Usage: cargo run -p xtask -- bundle-windows");
+            eprintln!("Usage: cargo run -p xtask -- apple");
             eprintln!("Usage: cargo run -p xtask -- gen-form-fixture");
         }
     }

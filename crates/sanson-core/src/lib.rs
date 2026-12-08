@@ -6,6 +6,7 @@ mod forms;
 pub mod geometry;
 mod loader;
 mod pages;
+pub mod session;
 mod signature;
 pub mod tools;
 mod worker;

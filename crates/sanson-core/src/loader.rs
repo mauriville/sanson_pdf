@@ -6,7 +6,11 @@ use std::{
 use pdfium_render::prelude::{Pdfium, PdfiumLibraryBindings};
 
 /// Bind PDFium from an app bundle, a development vendor folder, or the system.
-pub fn bind_pdfium() -> Result<Box<dyn PdfiumLibraryBindings>, String> {
+pub fn bind_pdfium(library: Option<&Path>) -> Result<Box<dyn PdfiumLibraryBindings>, String> {
+    if let Some(library) = library {
+        return Pdfium::bind_to_library(library)
+            .map_err(|error| format!("{}: {error}", library.display()));
+    }
     let library_name = Pdfium::pdfium_platform_library_name();
     let mut attempted = Vec::new();
 

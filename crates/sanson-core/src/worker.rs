@@ -103,13 +103,13 @@ pub(super) enum Command {
     },
 }
 
-pub(super) fn start_worker() -> Result<Sender<Command>, PdfError> {
+pub(super) fn start_worker(library: Option<PathBuf>) -> Result<Sender<Command>, PdfError> {
     let (tx, rx) = unbounded();
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
 
     let worker = thread::Builder::new()
         .name("sanson-pdfium".to_owned())
-        .spawn(move || match bind_pdfium() {
+        .spawn(move || match bind_pdfium(library.as_deref()) {
             Ok(bindings) => {
                 let pdfium = Pdfium::new(bindings);
                 if ready_tx.send(Ok(())).is_ok() {

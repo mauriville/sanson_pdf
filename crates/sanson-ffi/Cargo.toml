@@ -1,0 +1,21 @@
+[package]
+name = "sanson-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+sanson-core = { path = "../sanson-core" }
+thiserror = "2.0.21"
+uniffi = "=0.32.2"
+
+[[bin]]
+name = "sanson-bindgen"
+path = "src/bin/bindgen.rs"
+required-features = ["bindgen"]

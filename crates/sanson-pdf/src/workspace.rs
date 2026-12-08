@@ -29,7 +29,9 @@ use gpui_kit::{
 use image::{Frame, ImageBuffer, Rgba};
 use sanson_core::{
     Bitmap, DocId, DocMeta, Engine, FieldId, FieldValue, FormField, FormFieldKind, PdfError,
-    RenderTicket, geometry::UiRect,
+    RenderTicket,
+    geometry::UiRect,
+    session::{bounded_render_scale, page_order_after_drop},
 };
 use serde::{Deserialize, Serialize};
 
@@ -45,8 +47,6 @@ use dialogs::{MergePlacement, PendingAction, WorkspaceDialog};
 
 const PAGE_GAP: f32 = 28.0;
 const THUMBNAIL_ROW_HEIGHT: f32 = 184.0;
-const MAX_HI_RES_PIXELS: f32 = 3_000_000.0;
-const MAX_HI_RES_SIDE: f32 = 3_000.0;
 const MAX_PAGE_TEXTURES: usize = 8;
 const MAX_THUMBNAIL_TEXTURES: usize = 72;
 const MAX_RECENT_FILES: usize = 8;
@@ -2137,27 +2137,6 @@ impl Render for DragPreview {
     }
 }
 
-fn page_order_after_drop(page_count: u32, dragged: &[u32], target: u32) -> Option<Vec<u32>> {
-    if target >= page_count || dragged.is_empty() {
-        return None;
-    }
-    let moved = dragged.iter().copied().collect::<BTreeSet<_>>();
-    if moved.len() != dragged.len()
-        || moved.iter().any(|page| *page >= page_count)
-        || moved.contains(&target)
-    {
-        return None;
-    }
-
-    let mut order = (0..page_count)
-        .filter(|page| !moved.contains(page))
-        .collect::<Vec<_>>();
-    let destination = order.iter().position(|page| *page == target)?;
-    order.splice(destination..destination, moved);
-    let original = (0..page_count).collect::<Vec<_>>();
-    (order != original).then_some(order)
-}
-
 async fn apply_form_edits(
     engine: &Engine,
     doc: DocId,
@@ -2266,17 +2245,6 @@ async fn open_pdf_for_view(
             let _ = engine.close(meta.id).await;
         }
     }
-}
-
-fn bounded_render_scale(width_pt: f32, height_pt: f32, zoom: f32, scale_factor: f32) -> f32 {
-    let width = width_pt.max(1.0);
-    let height = height_pt.max(1.0);
-    let side_limit = MAX_HI_RES_SIDE / width.max(height);
-    let area_limit = (MAX_HI_RES_PIXELS / (width * height)).sqrt();
-    (zoom * scale_factor)
-        .min(side_limit)
-        .min(area_limit)
-        .max(0.01)
 }
 
 fn make_render_image(bitmap: Bitmap) -> Result<Arc<RenderImage>, String> {
@@ -2911,24 +2879,7 @@ impl Render for Workspace {
 }
 #[cfg(test)]
 mod tests {
-    use super::{AppSettings, AppearancePreference, page_order_after_drop, theme};
-
-    #[test]
-    fn drops_a_group_before_the_target_in_original_order() {
-        assert_eq!(
-            page_order_after_drop(5, &[1, 3], 4),
-            Some(vec![0, 2, 1, 3, 4])
-        );
-    }
-
-    #[test]
-    fn ignores_noop_and_invalid_drag_targets() {
-        assert_eq!(page_order_after_drop(4, &[1], 2), None);
-        assert_eq!(page_order_after_drop(4, &[2], 2), None);
-        assert_eq!(page_order_after_drop(4, &[1, 1], 3), None);
-        assert_eq!(page_order_after_drop(4, &[4], 1), None);
-        assert_eq!(page_order_after_drop(4, &[0], 9), None);
-    }
+    use super::{AppSettings, AppearancePreference, theme};
 
     #[test]
     fn legacy_settings_default_to_the_green_color_theme() {

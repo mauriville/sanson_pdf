@@ -100,8 +100,17 @@ impl RenderTicket {
 impl Engine {
     /// Starts a single PDFium worker. PDFium and every document remain on that thread.
     pub fn start() -> Result<Self, PdfError> {
+        Self::start_worker(None)
+    }
+
+    /// Starts the worker with a specific PDFium library instead of searching for one.
+    pub fn start_with_pdfium(library: PathBuf) -> Result<Self, PdfError> {
+        Self::start_worker(Some(library))
+    }
+
+    fn start_worker(library: Option<PathBuf>) -> Result<Self, PdfError> {
         Ok(Self {
-            tx: crate::worker::start_worker()?,
+            tx: crate::worker::start_worker(library)?,
             render_versions: Arc::new(Mutex::new(HashMap::new())),
             next_render_version: Arc::new(AtomicU64::new(1)),
         })
