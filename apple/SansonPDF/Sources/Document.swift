@@ -53,7 +53,25 @@ final class SansonDocument: NSDocument {
         }
     }
 
+    override func save(
+        to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+        completionHandler: @escaping (Error?) -> Void
+    ) {
+        guard let model else {
+            completionHandler(CocoaError(.fileWriteNoPermission))
+            return
+        }
+        Task {
+            guard await model.settleFormEdits() else {
+                completionHandler(CocoaError(.userCancelled))
+                return
+            }
+            super.save(to: url, ofType: typeName, for: saveOperation, completionHandler: completionHandler)
+        }
+    }
+
     override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        model?.canvas?.finishFormEditing()
         if let pending = model?.editTask {
             Task {
                 await pending.value

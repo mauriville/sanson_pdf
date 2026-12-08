@@ -101,6 +101,67 @@ final class ViewerTests: XCTestCase {
     }
 
     @MainActor
+    func testSavingCommitsTheFocusedFormFieldAndPreservesChoices() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("form.pdf")
+        try FileManager.default.copyItem(at: fixture(named: "form-sample.pdf"), to: url)
+
+        let controller = NSDocumentController.shared
+        let type = try controller.typeForContents(of: url)
+        let document = try controller.makeDocument(withContentsOf: url, ofType: type)
+        defer { document.close() }
+        document.makeWindowControllers()
+        let window = try XCTUnwrap(document.windowControllers.first?.window as? ViewerWindow)
+        let model = window.model
+        try await waitForOpen(model)
+        let original = model.fields
+        XCTAssertGreaterThanOrEqual(original.count, 3)
+        model.submitField(original[1].id, value: .checked(value: true))
+        model.submitField(original[2].id, value: .selected(index: 1))
+        await model.editTask?.value
+        XCTAssertTrue(model.fields[1].checked)
+        XCTAssertEqual(model.fields[2].value, "Green")
+        window.undoPageEdit(nil)
+        await model.editTask?.value
+        XCTAssertEqual(model.fields[2].value, original[2].value)
+        window.redoPageEdit(nil)
+        await model.editTask?.value
+        XCTAssertEqual(model.fields[2].value, "Green")
+
+        let scroll = PageScrollView(model: model, document: try XCTUnwrap(model.info))
+        window.contentView = scroll
+        window.makeKeyAndOrderFront(nil)
+        scroll.layoutSubtreeIfNeeded()
+        XCTAssertTrue(scroll.focusFormField(original[0]))
+        XCTAssertTrue(scroll.moveFieldFocus(backwards: false))
+        XCTAssertTrue(window.firstResponder is NSButton)
+        XCTAssertTrue(scroll.moveFieldFocus(backwards: true))
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        editor.string = "Saved from the field editor"
+        editor.didChangeText()
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            document.save(to: url, ofType: type, for: .saveOperation) { error in
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume() }
+            }
+        }
+        XCTAssertNil(model.actionError)
+        XCTAssertFalse(document.isDocumentEdited)
+        let reopened = try controller.makeDocument(withContentsOf: url, ofType: type)
+        defer { reopened.close() }
+        reopened.makeWindowControllers()
+        let reopenedWindow = try XCTUnwrap(reopened.windowControllers.first?.window as? ViewerWindow)
+        try await waitForOpen(reopenedWindow.model)
+        let fields = reopenedWindow.model.fields
+        XCTAssertEqual(fields[0].value, "Saved from the field editor")
+        XCTAssertTrue(fields[1].checked)
+        XCTAssertEqual(fields[2].value, "Green")
+    }
+
+    @MainActor
     private func waitForOpen(_ model: ViewerModel) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         while model.loading && ContinuousClock.now < deadline {

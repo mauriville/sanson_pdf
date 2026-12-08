@@ -250,8 +250,8 @@ impl Engine {
     pub(crate) async fn edit_with_snapshot(
         &self,
         doc: DocId,
-        edit: crate::PageEdit,
-    ) -> Result<(DocMeta, Vec<u8>), PdfError> {
+        edit: crate::document_session::Edit,
+    ) -> Result<crate::worker::SnapshotResult, PdfError> {
         let (reply, response) = oneshot::channel();
         self.tx
             .send(Command::EditWithSnapshot { doc, edit, reply })
@@ -263,7 +263,7 @@ impl Engine {
         &self,
         doc: DocId,
         bytes: Vec<u8>,
-    ) -> Result<(DocMeta, Vec<u8>), PdfError> {
+    ) -> Result<crate::worker::SnapshotResult, PdfError> {
         let (reply, response) = oneshot::channel();
         self.tx
             .send(Command::RestoreSnapshot { doc, bytes, reply })

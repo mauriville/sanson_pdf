@@ -64,10 +64,11 @@ cargo run -p xtask -- mac-app
 open "target/apple-app/Build/Products/Debug/Sanson PDF.app"
 ```
 
-The Mac app supports thumbnails, zoom, and page editing with undo and redo.
+The Mac app supports thumbnails, zoom, page editing, and form filling with undo and redo.
 Use the thumbnail sidebar to select, reorder, rotate, delete, or extract pages,
 or use the Page menu to insert another PDF. Encrypted documents open read-only.
-Use the GPUI app for forms, signatures, and PDF tools during the migration.
+Click a form field to fill it in, or use the Form menu to flatten the form.
+Use the GPUI app for signatures and PDF tools during the migration.
 
 ## App icons
 

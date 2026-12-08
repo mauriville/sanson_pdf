@@ -16,9 +16,11 @@ use pdfium_render::prelude::{
 
 use crate::{
     Bitmap, DocId, DocMeta, FieldId, FieldValue, FormField, PageEdit, PageSize, PdfError,
-    RenderTicket, engine::ExtractedTextLine, forms, geometry::UiRect, loader::bind_pdfium,
-    signature,
+    RenderTicket, document_session::Edit, engine::ExtractedTextLine, forms, geometry::UiRect,
+    loader::bind_pdfium, signature,
 };
+
+pub(crate) type SnapshotResult = (DocMeta, Vec<FormField>, Vec<u8>);
 
 pub(super) enum Command {
     Open {
@@ -79,13 +81,13 @@ pub(super) enum Command {
     },
     EditWithSnapshot {
         doc: DocId,
-        edit: PageEdit,
-        reply: oneshot::Sender<Result<(DocMeta, Vec<u8>), PdfError>>,
+        edit: Edit,
+        reply: oneshot::Sender<Result<SnapshotResult, PdfError>>,
     },
     RestoreSnapshot {
         doc: DocId,
         bytes: Vec<u8>,
-        reply: oneshot::Sender<Result<(DocMeta, Vec<u8>), PdfError>>,
+        reply: oneshot::Sender<Result<SnapshotResult, PdfError>>,
     },
     FormFields {
         doc: DocId,
@@ -162,7 +164,9 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
             } => {
                 let result =
                     open_document(pdfium, &mut documents, &mut next_doc_id, path, password);
-                let _ = reply.send(result);
+                if let Err(Ok(meta)) = reply.send(result) {
+                    documents.remove(&meta.id);
+                }
             }
             Command::RenderPage {
                 doc,
@@ -250,8 +254,9 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                         .load_pdf_from_byte_vec(bytes, None)
                         .map_err(map_open_error)?;
                     let meta = document_meta(doc, &restored, true)?;
+                    let fields = forms::list_form_fields(&restored)?;
                     documents.insert(doc, restored);
-                    Ok((meta, previous))
+                    Ok((meta, fields, previous))
                 })();
                 let _ = reply.send(result);
             }
@@ -268,68 +273,11 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                 value,
                 reply,
             } => {
-                let result = match value {
-                    FieldValue::Selected(selected) => documents
-                        .get(&doc)
-                        .ok_or(PdfError::UnknownDocument(doc))
-                        .and_then(|document| {
-                            forms::set_choice_value(pdfium, document, field, selected)
-                        })
-                        .and_then(|replacement| {
-                            let meta = document_meta(doc, &replacement, true)?;
-                            documents.insert(doc, replacement);
-                            Ok(meta)
-                        }),
-                    FieldValue::Checked(checked) => {
-                        let is_radio = documents
-                            .get(&doc)
-                            .ok_or(PdfError::UnknownDocument(doc))
-                            .and_then(|document| forms::field_kind(document, field))
-                            .map(|kind| kind == crate::FormFieldKind::RadioButton);
-                        match is_radio {
-                            Ok(true) if checked => documents
-                                .get(&doc)
-                                .ok_or(PdfError::UnknownDocument(doc))
-                                .and_then(|document| {
-                                    forms::set_radio_value(pdfium, document, field)
-                                })
-                                .and_then(|replacement| {
-                                    let meta = document_meta(doc, &replacement, true)?;
-                                    documents.insert(doc, replacement);
-                                    Ok(meta)
-                                }),
-                            Ok(_) => documents
-                                .get_mut(&doc)
-                                .ok_or(PdfError::UnknownDocument(doc))
-                                .and_then(|document| {
-                                    forms::set_field_value(
-                                        document,
-                                        field,
-                                        FieldValue::Checked(checked),
-                                    )?;
-                                    document_meta(doc, document, true)
-                                }),
-                            Err(error) => Err(error),
-                        }
-                    }
-                    value => documents
-                        .get_mut(&doc)
-                        .ok_or(PdfError::UnknownDocument(doc))
-                        .and_then(|document| {
-                            forms::set_field_value(document, field, value)?;
-                            document_meta(doc, document, true)
-                        }),
-                };
+                let result = set_form_value(pdfium, &mut documents, doc, field, value);
                 let _ = reply.send(result);
             }
             Command::FlattenForms { doc, reply } => {
-                let result = documents
-                    .get_mut(&doc)
-                    .ok_or(PdfError::UnknownDocument(doc))
-                    .and_then(|document| {
-                        forms::flatten_form_fields(document)?;
-                        document_meta(doc, document, true)
-                    });
+                let result = flatten_forms(&mut documents, doc);
                 let _ = reply.send(result);
             }
             Command::ExtractText { doc, reply } => {
@@ -723,17 +671,18 @@ fn edit_with_snapshot<'a>(
     pdfium: &'a Pdfium,
     documents: &mut HashMap<DocId, PdfDocument<'a>>,
     doc: DocId,
-    edit: PageEdit,
-) -> Result<(DocMeta, Vec<u8>), PdfError> {
+    edit: Edit,
+) -> Result<SnapshotResult, PdfError> {
     let previous = snapshot(documents, doc)?;
-    if let PageEdit::Reorder { order } = edit {
+    if let Edit::Pages(PageEdit::Reorder { order }) = edit {
         let bytes = reorder_snapshot(&previous, &order)?;
         let replacement = pdfium
             .load_pdf_from_byte_vec(bytes, None)
             .map_err(map_open_error)?;
         let meta = document_meta(doc, &replacement, true)?;
+        let fields = forms::list_form_fields(&replacement)?;
         documents.insert(doc, replacement);
-        return Ok((meta, previous));
+        return Ok((meta, fields, previous));
     }
     let working = pdfium
         .load_pdf_from_byte_vec(previous.clone(), None)
@@ -743,20 +692,74 @@ fn edit_with_snapshot<'a>(
         .ok_or(PdfError::UnknownDocument(doc))?;
     // Keep the original alive until the edit and its metadata are both valid.
     let result = match edit {
-        PageEdit::Delete { pages } => delete_pages(documents, doc, pages),
-        PageEdit::Rotate { pages, degrees } => rotate_pages(documents, doc, pages, degrees),
-        PageEdit::Reorder { .. } => unreachable!("reordering was handled before staging"),
-        PageEdit::Merge { other, insert_at } => {
+        Edit::Pages(PageEdit::Delete { pages }) => delete_pages(documents, doc, pages),
+        Edit::Pages(PageEdit::Rotate { pages, degrees }) => {
+            rotate_pages(documents, doc, pages, degrees)
+        }
+        Edit::Pages(PageEdit::Reorder { .. }) => {
+            unreachable!("reordering was handled before staging")
+        }
+        Edit::Pages(PageEdit::Merge { other, insert_at }) => {
             merge_from(pdfium, documents, doc, other, insert_at)
         }
-    };
+        Edit::Field(field, value) => set_form_value(pdfium, documents, doc, field, value),
+        Edit::Flatten => flatten_forms(documents, doc),
+    }
+    .and_then(|meta| {
+        let fields = forms::list_form_fields(&documents[&doc])?;
+        Ok((meta, fields, previous))
+    });
     match result {
-        Ok(meta) => Ok((meta, previous)),
+        Ok(result) => Ok(result),
         Err(error) => {
             documents.insert(doc, original);
             Err(error)
         }
     }
+}
+
+fn set_form_value<'a>(
+    pdfium: &'a Pdfium,
+    documents: &mut HashMap<DocId, PdfDocument<'a>>,
+    doc: DocId,
+    field: FieldId,
+    value: FieldValue,
+) -> Result<DocMeta, PdfError> {
+    let document = documents
+        .get_mut(&doc)
+        .ok_or(PdfError::UnknownDocument(doc))?;
+    let replacement = match value {
+        FieldValue::Selected(index) => {
+            Some(forms::set_choice_value(pdfium, document, field, index)?)
+        }
+        FieldValue::Checked(true)
+            if forms::field_kind(document, field)? == crate::FormFieldKind::RadioButton =>
+        {
+            Some(forms::set_radio_value(pdfium, document, field)?)
+        }
+        value => {
+            forms::set_field_value(document, field, value)?;
+            None
+        }
+    };
+    if let Some(replacement) = replacement {
+        let meta = document_meta(doc, &replacement, true)?;
+        *document = replacement;
+        Ok(meta)
+    } else {
+        document_meta(doc, document, true)
+    }
+}
+
+fn flatten_forms(
+    documents: &mut HashMap<DocId, PdfDocument<'_>>,
+    doc: DocId,
+) -> Result<DocMeta, PdfError> {
+    let document = documents
+        .get_mut(&doc)
+        .ok_or(PdfError::UnknownDocument(doc))?;
+    forms::flatten_form_fields(document)?;
+    document_meta(doc, document, true)
 }
 
 /// Preserve page object identities and the catalog when rearranging the page tree.
@@ -866,14 +869,11 @@ fn render_page(
             page_count,
         })?;
 
-    let rotation = page
-        .rotation()
-        .map_err(|error| PdfError::Pdfium(error.to_string()))?;
     let bitmap = page
         .render_with_config(
             &PdfRenderConfig::new()
                 .scale_page_by_factor(scale)
-                .rotate(rotation, false)
+                // PDFium already applies the page's intrinsic /Rotate.
                 .render_form_data(true)
                 .set_reverse_byte_order(false),
         )
@@ -914,14 +914,10 @@ fn render_thumbnail(
         return Err(PdfError::Pdfium("page has invalid dimensions".to_owned()));
     }
     let scale = max_px as f32 / width.max(height);
-    let rotation = page
-        .rotation()
-        .map_err(|error| PdfError::Pdfium(error.to_string()))?;
     let bitmap = page
         .render_with_config(
             &PdfRenderConfig::new()
                 .scale_page_by_factor(scale)
-                .rotate(rotation, false)
                 .render_form_data(true)
                 .set_reverse_byte_order(false),
         )

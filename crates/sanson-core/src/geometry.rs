@@ -57,9 +57,9 @@ pub fn ui_to_pdf_rect(rect: UiRect, crop_box: PdfRect, rotation_degrees: i32) ->
         },
         180 => PdfRect {
             left: crop_box.left + width - rect.right,
-            bottom: crop_box.bottom + height - rect.bottom,
+            bottom: crop_box.bottom + rect.top,
             right: crop_box.left + width - rect.left,
-            top: crop_box.bottom + height - rect.top,
+            top: crop_box.bottom + rect.bottom,
         },
         270 => PdfRect {
             left: crop_box.left + width - rect.bottom,
@@ -73,11 +73,45 @@ pub fn ui_to_pdf_rect(rect: UiRect, crop_box: PdfRect, rotation_degrees: i32) ->
 }
 
 pub fn pdf_to_ui_rect(rect: PdfRect, page_height_pt: f32) -> UiRect {
-    UiRect {
-        left: rect.left,
-        top: page_height_pt - rect.top,
-        right: rect.right,
-        bottom: page_height_pt - rect.bottom,
+    pdf_to_visible_rect(
+        rect,
+        PdfRect {
+            left: 0.0,
+            bottom: 0.0,
+            right: 0.0,
+            top: page_height_pt,
+        },
+        0,
+    )
+}
+
+/// Maps a PDF widget to the same visible page coordinates used for rendering.
+pub fn pdf_to_visible_rect(rect: PdfRect, crop: PdfRect, rotation: i32) -> UiRect {
+    match rotation.rem_euclid(360) {
+        90 => UiRect {
+            left: rect.bottom - crop.bottom,
+            top: rect.left - crop.left,
+            right: rect.top - crop.bottom,
+            bottom: rect.right - crop.left,
+        },
+        180 => UiRect {
+            left: crop.right - rect.right,
+            top: rect.bottom - crop.bottom,
+            right: crop.right - rect.left,
+            bottom: rect.top - crop.bottom,
+        },
+        270 => UiRect {
+            left: crop.top - rect.top,
+            top: crop.right - rect.right,
+            right: crop.top - rect.bottom,
+            bottom: crop.right - rect.left,
+        },
+        _ => UiRect {
+            left: rect.left - crop.left,
+            top: crop.top - rect.top,
+            right: rect.right - crop.left,
+            bottom: crop.top - rect.bottom,
+        },
     }
 }
 
@@ -95,7 +129,16 @@ mod tests {
         };
 
         assert_eq!(
-            pdf_to_ui_rect(rect, 200.0),
+            pdf_to_visible_rect(
+                rect,
+                PdfRect {
+                    left: 0.0,
+                    bottom: 0.0,
+                    right: 200.0,
+                    top: 200.0
+                },
+                0
+            ),
             UiRect {
                 left: 10.0,
                 top: 130.0,
@@ -103,6 +146,26 @@ mod tests {
                 bottom: 180.0,
             }
         );
+    }
+
+    #[test]
+    fn form_coordinates_round_trip_for_offset_crop_and_rotations() {
+        let crop = PdfRect {
+            left: 20.0,
+            bottom: 30.0,
+            right: 520.0,
+            top: 730.0,
+        };
+        let widget = PdfRect {
+            left: 60.0,
+            bottom: 500.0,
+            right: 180.0,
+            top: 550.0,
+        };
+        for rotation in [0, 90, 180, 270] {
+            let visible = pdf_to_visible_rect(widget, crop, rotation);
+            assert_eq!(ui_to_pdf_rect(visible, crop, rotation), Some(widget));
+        }
     }
 
     #[test]
@@ -141,9 +204,9 @@ mod tests {
             ui_to_pdf_rect(visible, crop, 180),
             Some(PdfRect {
                 left: 85.0,
-                bottom: 175.0,
+                bottom: 35.0,
                 right: 105.0,
-                top: 205.0,
+                top: 65.0,
             })
         );
         assert_eq!(

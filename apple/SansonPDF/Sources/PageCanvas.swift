@@ -5,12 +5,16 @@ import SwiftUI
 struct PageCanvas: NSViewRepresentable {
     let model: ViewerModel
     let document: DocumentInfo
+    let fields: [FormField]
+    let highlightFields: Bool
 
     func makeNSView(context: Context) -> PageScrollView {
         PageScrollView(model: model, document: document)
     }
 
-    func updateNSView(_ view: PageScrollView, context: Context) {}
+    func updateNSView(_ view: PageScrollView, context: Context) {
+        view.updateForms(fields, highlight: highlightFields)
+    }
 
     static func dismantleNSView(_ view: PageScrollView, coordinator: ()) {
         view.cancelRenders()
@@ -22,7 +26,8 @@ final class PageScrollView: NSScrollView {
     private struct RenderKey: Equatable {
         let page: Int
         let bucket: UInt32
-        var cacheKey: NSString { "\(page):\(bucket)" as NSString }
+        let fieldVersion: UInt64
+        var cacheKey: NSString { "\(page):\(bucket):\(fieldVersion)" as NSString }
     }
 
     private final class PageTile: NSView {
@@ -30,6 +35,7 @@ final class PageScrollView: NSScrollView {
         let message = NSTextField(labelWithString: "Rendering page…")
         var key: RenderKey?
         var task: Task<Void, Never>?
+        var form: FormOverlay?
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -71,12 +77,16 @@ final class PageScrollView: NSScrollView {
     private var updating = false
     private var fittedInitially = false
     private var currentPage = 0
+    private var pageFields: [UInt32: [FormField]] = [:]
+    private var highlights = true
 
     init(model: ViewerModel, document: DocumentInfo) {
         self.model = model
         sizes = document.pageSizes
         zoom = model.zoom
         currentPage = model.currentPage
+        pageFields = Dictionary(grouping: model.fields, by: \.id.pageIndex)
+        highlights = model.highlightFields
         let layout = PageLayout(pages: document.pageSizes, zoom: model.zoom, gap: Self.gap)
         pageLayout = layout
         frames = layout.frames()
@@ -100,7 +110,7 @@ final class PageScrollView: NSScrollView {
         if !fittedInitially, contentSize.width > 100, !frames.isEmpty {
             fittedInitially = true
             resizeDesk()
-            if model?.revision == 0 { perform(.fitWidth) }
+            if model?.pageRevision == 0 { perform(.fitWidth) }
             else { jump(to: currentPage) }
         }
         refresh()
@@ -152,6 +162,84 @@ final class PageScrollView: NSScrollView {
 
     func cancelRenders() {
         for tile in tiles.values { tile.task?.cancel() }
+    }
+
+    func updateForms(_ fields: [FormField], highlight: Bool) {
+        pageFields = Dictionary(grouping: fields, by: \.id.pageIndex)
+        highlights = highlight
+        for (page, tile) in tiles { updateForm(on: tile, page: page) }
+    }
+
+    func invalidateFormPages(_ pages: Set<Int>) {
+        guard let model else { return }
+        updateForms(model.fields, highlight: model.highlightFields)
+        for page in pages {
+            guard let tile = tiles[page] else { continue }
+            tile.key = nil
+            enqueue(page)
+        }
+    }
+
+    func finishFormEditing() {
+        if tiles.values.contains(where: { $0.form?.containsFocus() == true }) {
+            window?.makeFirstResponder(self)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        finishFormEditing()
+        super.mouseDown(with: event)
+    }
+
+    func moveFieldFocus(backwards: Bool) -> Bool {
+        guard let field = tiles.values.lazy.compactMap({ $0.form?.focusedField }).first else { return false }
+        focusField(after: field, offset: backwards ? -1 : 1)
+        return true
+    }
+
+    func focusField(after field: FieldId, offset: Int) {
+        guard let model else { return }
+        let ordered = model.fields.filter(\.canFill)
+        guard let index = ordered.firstIndex(where: { $0.id == field }), !ordered.isEmpty else { return }
+        finishFormEditing()
+        let next = ordered[(index + offset + ordered.count) % ordered.count]
+        _ = focusFormField(next)
+    }
+
+    @discardableResult
+    func focusFormField(_ field: FormField) -> Bool {
+        let page = Int(field.id.pageIndex)
+        guard frames.indices.contains(page) else { return false }
+        if !contentView.bounds.intersects(rect(for: page)) { jump(to: page) }
+        refresh()
+        let frame = rect(for: page)
+        let x = frame.minX + CGFloat(field.bounds.left) * CGFloat(zoom)
+        let y = frame.minY + CGFloat(field.bounds.top) * CGFloat(zoom)
+        if !contentView.bounds.insetBy(dx: 12, dy: 30).contains(CGPoint(x: x, y: y)) {
+            let left = contentView.bounds.minX
+            let top = contentView.bounds.minY
+            scroll(to: CGPoint(
+                x: x < left || x > contentView.bounds.maxX ? x - 24 : left,
+                y: y < top || y > contentView.bounds.maxY - 60 ? y - 32 : top
+            ))
+        }
+        return tiles[page]?.form?.focus(field.id) == true
+    }
+
+    private func updateForm(on tile: PageTile, page: Int) {
+        let fields = pageFields[UInt32(page), default: []]
+        guard let model, model.info?.encrypted == false, fields.contains(where: \.canFill) else {
+            tile.form?.removeFromSuperview()
+            tile.form = nil
+            return
+        }
+        let form = tile.form ?? FormOverlay(model: model)
+        if form.superview == nil {
+            tile.form = form
+            tile.addSubview(form)
+        }
+        form.frame = tile.bounds
+        form.update(fields: fields, zoom: CGFloat(zoom), highlight: highlights, enabled: model.canFill)
     }
 
     private func jump(to page: Int) {
@@ -217,6 +305,7 @@ final class PageScrollView: NSScrollView {
         let wanted = max(0, start - 1)..<min(frames.count, end + 1)
         for page in tiles.keys.filter({ !wanted.contains($0) }) {
             let tile = tiles.removeValue(forKey: page)
+            if tile?.form?.containsFocus() == true { window?.makeFirstResponder(self) }
             tile?.task?.cancel()
             tile?.removeFromSuperview()
         }
@@ -238,6 +327,7 @@ final class PageScrollView: NSScrollView {
                 desk.addSubview(tile)
             }
             tile.frame = rect(for: page)
+            updateForm(on: tile, page: page)
         }
         // Queue the visible pages before opportunistic renders above and below.
         for page in start..<end { enqueue(page) }
@@ -249,7 +339,8 @@ final class PageScrollView: NSScrollView {
         let size = sizes[page]
         let scale = boundedRenderScale(widthPt: size.widthPt, heightPt: size.heightPt,
                                        zoom: zoom, scaleFactor: Float(window?.backingScaleFactor ?? 1))
-        let key = RenderKey(page: page, bucket: renderBucket(scale: scale))
+        let key = RenderKey(page: page, bucket: renderBucket(scale: scale),
+                            fieldVersion: model.fieldVersion(for: page))
         guard tile.key != key else { return }
         tile.key = key
         tile.task?.cancel()

@@ -145,8 +145,10 @@ impl From<sanson_core::DocMeta> for DocumentInfo {
 pub struct SessionInfo {
     pub document: DocumentInfo,
     pub revision: u64,
+    pub page_revision: u64,
     pub undo_label: Option<String>,
     pub redo_label: Option<String>,
+    pub fields: Vec<FormField>,
 }
 
 impl From<sanson_core::SessionInfo> for SessionInfo {
@@ -154,8 +156,107 @@ impl From<sanson_core::SessionInfo> for SessionInfo {
         Self {
             document: info.document.into(),
             revision: info.revision,
+            page_revision: info.page_revision,
             undo_label: info.undo_label.map(str::to_owned),
             redo_label: info.redo_label.map(str::to_owned),
+            fields: info.fields.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FieldId {
+    pub page_index: u32,
+    pub annotation_index: u32,
+}
+
+#[derive(uniffi::Record)]
+pub struct FieldBounds {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+#[derive(uniffi::Enum)]
+pub enum FormFieldKind {
+    Text,
+    Checkbox,
+    RadioButton,
+    ComboBox,
+    ListBox,
+    PushButton,
+    Signature,
+    Unknown,
+}
+
+#[derive(uniffi::Enum)]
+pub enum FieldValue {
+    Text { value: String },
+    Checked { value: bool },
+    Selected { index: u32 },
+}
+
+#[derive(uniffi::Record)]
+pub struct FormFieldOption {
+    pub label: String,
+    pub selected: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct FormField {
+    pub id: FieldId,
+    pub name: String,
+    pub kind: FormFieldKind,
+    pub bounds: FieldBounds,
+    pub value: String,
+    pub checked: bool,
+    pub options: Vec<FormFieldOption>,
+    pub read_only: bool,
+    pub required: bool,
+    pub multiline: bool,
+    pub password: bool,
+}
+
+impl From<sanson_core::FormField> for FormField {
+    fn from(field: sanson_core::FormField) -> Self {
+        use sanson_core::FormFieldKind as Kind;
+        Self {
+            id: FieldId {
+                page_index: field.id.page_index,
+                annotation_index: field.id.annotation_index,
+            },
+            name: field.name,
+            kind: match field.kind {
+                Kind::Text => FormFieldKind::Text,
+                Kind::Checkbox => FormFieldKind::Checkbox,
+                Kind::RadioButton => FormFieldKind::RadioButton,
+                Kind::ComboBox => FormFieldKind::ComboBox,
+                Kind::ListBox => FormFieldKind::ListBox,
+                Kind::PushButton => FormFieldKind::PushButton,
+                Kind::Signature => FormFieldKind::Signature,
+                Kind::Unknown => FormFieldKind::Unknown,
+            },
+            bounds: FieldBounds {
+                left: field.bounds.left,
+                top: field.bounds.top,
+                right: field.bounds.right,
+                bottom: field.bounds.bottom,
+            },
+            value: field.value,
+            checked: field.checked,
+            options: field
+                .options
+                .into_iter()
+                .map(|option| FormFieldOption {
+                    label: option.label,
+                    selected: option.selected,
+                })
+                .collect(),
+            read_only: field.read_only,
+            required: field.required,
+            multiline: field.multiline,
+            password: field.password,
         }
     }
 }
@@ -175,6 +276,23 @@ pub struct DocumentSession {
 
 #[uniffi::export]
 impl DocumentSession {
+    pub fn set_field(&self, field: FieldId, value: FieldValue) -> Result<SessionInfo, SansonError> {
+        let field = sanson_core::FieldId {
+            page_index: field.page_index,
+            annotation_index: field.annotation_index,
+        };
+        let value = match value {
+            FieldValue::Text { value } => sanson_core::FieldValue::Text(value),
+            FieldValue::Checked { value } => sanson_core::FieldValue::Checked(value),
+            FieldValue::Selected { index } => sanson_core::FieldValue::Selected(index),
+        };
+        Ok(self.session.set_field(field, value)?.into())
+    }
+
+    pub fn flatten_forms(&self) -> Result<SessionInfo, SansonError> {
+        Ok(self.session.flatten_forms()?.into())
+    }
+
     pub fn info(&self) -> SessionInfo {
         self.session.info().into()
     }

@@ -6,7 +6,7 @@ use std::{
 
 use futures::executor::block_on;
 
-use crate::{DocMeta, Engine, PdfError};
+use crate::{DocMeta, Engine, FieldId, FieldValue, FormField, PdfError};
 
 const MAX_STEPS: usize = 20;
 const MAX_BYTES: usize = 200 * 1024 * 1024;
@@ -29,17 +29,26 @@ impl PageEdit {
     }
 }
 
+pub(crate) enum Edit {
+    Pages(PageEdit),
+    Field(FieldId, FieldValue),
+    Flatten,
+}
+
 pub struct SessionInfo {
     pub document: DocMeta,
     /// Monotonically increases whenever the rendered document contents change.
     pub revision: u64,
+    pub page_revision: u64,
     pub undo_label: Option<&'static str>,
     pub redo_label: Option<&'static str>,
+    pub fields: Vec<FormField>,
 }
 
 struct Snapshot {
     bytes: Vec<u8>,
     content: u64,
+    page_content: u64,
     label: &'static str,
 }
 
@@ -72,8 +81,12 @@ struct State {
     source: PathBuf,
     history: History,
     revision: u64,
+    page_revision: u64,
     content: u64,
+    page_content: u64,
     saved_content: u64,
+    fields: Vec<FormField>,
+    last_field: Option<FieldId>,
 }
 
 impl State {
@@ -83,8 +96,10 @@ impl State {
         SessionInfo {
             document,
             revision: self.revision,
+            page_revision: self.page_revision,
             undo_label: self.history.undo.back().map(|entry| entry.label),
             redo_label: self.history.redo.back().map(|entry| entry.label),
+            fields: self.fields.clone(),
         }
     }
 
@@ -111,7 +126,7 @@ impl DocumentSession {
         password: Option<String>,
     ) -> Result<Self, PdfError> {
         let meta = engine.open(source.clone(), password).await?;
-        Ok(Self {
+        let session = Self {
             engine,
             id: meta.id,
             state: Mutex::new(State {
@@ -119,10 +134,17 @@ impl DocumentSession {
                 source,
                 history: History::default(),
                 revision: 0,
+                page_revision: 0,
                 content: 0,
+                page_content: 0,
                 saved_content: 0,
+                fields: Vec::new(),
+                last_field: None,
             }),
-        })
+        };
+        let fields = session.engine.form_fields(session.id).await?;
+        session.state().fields = fields;
+        Ok(session)
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -136,21 +158,50 @@ impl DocumentSession {
     }
 
     pub fn apply(&self, edit: PageEdit) -> Result<SessionInfo, PdfError> {
+        let label = edit.label();
+        self.edit(Edit::Pages(edit), label, None)
+    }
+
+    pub fn set_field(&self, field: FieldId, value: FieldValue) -> Result<SessionInfo, PdfError> {
+        self.edit(Edit::Field(field, value), "Edit Form Field", Some(field))
+    }
+
+    pub fn flatten_forms(&self) -> Result<SessionInfo, PdfError> {
+        self.edit(Edit::Flatten, "Flatten Form", None)
+    }
+
+    fn edit(
+        &self,
+        edit: Edit,
+        label: &'static str,
+        field: Option<FieldId>,
+    ) -> Result<SessionInfo, PdfError> {
         let mut state = self.state();
         state.ensure_editable()?;
-        let label = edit.label();
-        let (meta, bytes) = block_on(self.engine.edit_with_snapshot(self.id, edit))?;
+        let edits_pages = matches!(edit, Edit::Pages(_));
+        let (meta, fields, bytes) = block_on(self.engine.edit_with_snapshot(self.id, edit))?;
+        let coalesce = field.is_some() && field == state.last_field;
         let content = state.content;
         state.history.redo.clear();
-        state.history.undo.push_back(Snapshot {
-            bytes,
-            content,
-            label,
-        });
+        if !coalesce {
+            let page_content = state.page_content;
+            state.history.undo.push_back(Snapshot {
+                bytes,
+                content,
+                page_content,
+                label,
+            });
+        }
         state.history.trim(MAX_BYTES);
+        state.last_field = field.filter(|_| !state.history.undo.is_empty());
         state.revision += 1;
         state.content = state.revision;
+        if edits_pages {
+            state.page_content = state.revision;
+            state.page_revision = state.revision;
+        }
         state.meta = meta;
+        state.fields = fields;
         Ok(state.info())
     }
 
@@ -170,16 +221,22 @@ impl DocumentSession {
             state.history.undo.back()
         };
         let snapshot = snapshot.ok_or(PdfError::NoHistory)?;
-        let (meta, bytes) = block_on(
+        let (meta, fields, bytes) = block_on(
             self.engine
                 .restore_snapshot(self.id, snapshot.bytes.clone()),
         )?;
         let reverse = Snapshot {
             bytes,
             content: state.content,
+            page_content: state.page_content,
             label: snapshot.label,
         };
+        let page_content = snapshot.page_content;
         state.content = snapshot.content;
+        if state.page_content != page_content {
+            state.page_content = page_content;
+            state.page_revision = state.revision + 1;
+        }
         if redo {
             state.history.redo.pop_back();
             state.history.undo.push_back(reverse);
@@ -190,6 +247,8 @@ impl DocumentSession {
         state.history.trim(MAX_BYTES);
         state.revision += 1;
         state.meta = meta;
+        state.fields = fields;
+        state.last_field = None;
         Ok(state.info())
     }
 
@@ -208,6 +267,7 @@ impl DocumentSession {
         let destination = save_destination(&path);
         block_on(self.engine.save(self.id, destination.clone()))?;
         state.saved_content = state.content;
+        state.last_field = None;
         state.source = destination;
         Ok(state.info())
     }
@@ -224,6 +284,7 @@ impl DocumentSession {
     pub fn mark_saved(&self, content: u64, path: PathBuf) {
         let mut state = self.state();
         state.saved_content = content;
+        state.last_field = None;
         state.source = path;
     }
 }
@@ -258,6 +319,7 @@ mod tests {
             history.undo.push_back(Snapshot {
                 bytes: vec![0],
                 content,
+                page_content: content,
                 label: "Edit",
             });
         }
@@ -267,6 +329,7 @@ mod tests {
         history.undo.push_back(Snapshot {
             bytes: vec![0; 33],
             content: 25,
+            page_content: 25,
             label: "Large edit",
         });
         history.trim(32);

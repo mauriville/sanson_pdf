@@ -16,6 +16,9 @@ final class ViewerModel {
     private(set) var state: SessionInfo?
     var info: DocumentInfo? { state?.document }
     var revision: UInt64 { state?.revision ?? 0 }
+    var pageRevision: UInt64 { state?.pageRevision ?? 0 }
+    var fields: [FormField] { state?.fields ?? [] }
+    var highlightFields = true
     private(set) var loading = false
     private(set) var passwordRequired = false
     private(set) var error: String?
@@ -45,6 +48,11 @@ final class ViewerModel {
     private var openTask: Task<Void, Never>?
     private(set) var editTask: Task<Void, Never>?
     private let thumbnails = NSCache<NSNumber, CGImage>()
+    private var fieldVersions: [UInt32: UInt64] = [:]
+    private var formQueue: [(FieldId, FieldValue)] = []
+    private var formFailure = false
+    var canFill: Bool { info?.encrypted == false && (!busy || !formQueue.isEmpty || filling) }
+    private var filling = false
 
     init(source: URL?) {
         self.source = source
@@ -99,11 +107,64 @@ final class ViewerModel {
     }
 
     func apply(_ edit: PageEdit) {
+        canvas?.finishFormEditing()
+        if filling {
+            Task {
+                if await settleFormEdits() { apply(edit) }
+            }
+            return
+        }
         guard canEdit, let session else { return }
         run {
             try session.apply(edit: edit)
         }
     }
+
+    func submitField(_ field: FieldId, value: FieldValue) {
+        guard canFill else { return }
+        formQueue.append((field, value))
+        if !filling { drainFormQueue() }
+    }
+
+    private func drainFormQueue() {
+        guard let session, !formQueue.isEmpty else { return }
+        formFailure = false
+        busy = true
+        filling = true
+        editTask = Task {
+            defer {
+                busy = false
+                filling = false
+                editTask = nil
+            }
+            while !formQueue.isEmpty, self.session != nil {
+                let (field, value) = formQueue.removeFirst()
+                do {
+                    let result = try await Task.detached { try session.setField(field: field, value: value) }.value
+                    if self.session != nil { install(result) }
+                } catch {
+                    formFailure = true
+                    actionError = Self.message(for: error)
+                    canvas?.invalidateFormPages([Int(field.pageIndex)])
+                }
+            }
+        }
+    }
+
+    func settleFormEdits() async -> Bool {
+        canvas?.finishFormEditing()
+        await editTask?.value
+        return !formFailure
+    }
+
+    func flattenForms() {
+        Task {
+            guard await settleFormEdits(), canEdit, let session, !fields.isEmpty else { return }
+            run { try session.flattenForms() }
+        }
+    }
+
+    func fieldVersion(for page: Int) -> UInt64 { fieldVersions[UInt32(page), default: 0] }
 
     private func extract(_ pages: [UInt32], to url: URL) {
         guard canEdit, let session else { return }
@@ -188,6 +249,13 @@ final class ViewerModel {
     }
 
     func historyChange(redo: Bool) {
+        canvas?.finishFormEditing()
+        if filling {
+            Task {
+                if await settleFormEdits() { historyChange(redo: redo) }
+            }
+            return
+        }
         guard canEdit, let session else { return }
         run {
             try redo ? session.redo() : session.undo()
@@ -202,14 +270,26 @@ final class ViewerModel {
     }
 
     private func install(_ info: SessionInfo) {
-        if info.revision != revision {
+        let replacesLayout = info.document.id != self.info?.id || info.pageRevision != pageRevision
+        var dirtyPages = Set<Int>()
+        if replacesLayout {
             canvas?.cancelRenders()
             thumbnails.removeAllObjects()
+            fieldVersions.removeAll()
             let last = max(0, Int(info.document.pageCount) - 1)
             currentPage = min(last, currentPage)
             selection = []
+        } else if info.revision != revision {
+            let previous = Dictionary(grouping: fields, by: \.id.pageIndex)
+            let next = Dictionary(grouping: info.fields, by: \.id.pageIndex)
+            for page in Set(previous.keys).union(next.keys) where previous[page] != next[page] {
+                dirtyPages.insert(Int(page))
+                fieldVersions[page] = info.revision
+                thumbnails.removeObject(forKey: NSNumber(value: page))
+            }
         }
         state = info
+        if !dirtyPages.isEmpty { canvas?.invalidateFormPages(dirtyPages) }
         didChange?(info.document.dirty)
     }
 
@@ -224,9 +304,12 @@ final class ViewerModel {
 
     func loadThumbnail(for page: Int) async -> CGImage? {
         if let cached = thumbnail(for: page) { return cached }
-        let requestedRevision = revision
+        let requestedVersion = fieldVersion(for: page)
+        let requestedDocument = info?.id
+        let requestedLayout = pageRevision
         guard let image = try? await render(page, options: .thumbnail(maxPx: 256)),
-              !Task.isCancelled, requestedRevision == revision else { return nil }
+              !Task.isCancelled, requestedVersion == fieldVersion(for: page),
+              requestedLayout == pageRevision, requestedDocument == info?.id else { return nil }
         thumbnails.setObject(image, forKey: NSNumber(value: page))
         return image
     }

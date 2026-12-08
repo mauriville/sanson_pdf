@@ -6,7 +6,7 @@ use std::io::Cursor;
 
 use crate::{
     PdfError,
-    geometry::{PdfRect, UiRect, pdf_to_ui_rect},
+    geometry::{PdfRect, UiRect, pdf_to_visible_rect},
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -58,9 +58,27 @@ pub enum FieldValue {
 pub(crate) fn list_form_fields(document: &PdfDocument<'_>) -> Result<Vec<FormField>, PdfError> {
     let mut result = Vec::new();
     for (page_index, page) in document.pages().iter().enumerate() {
+        if page.annotations().is_empty() {
+            continue;
+        }
         let page_index = u32::try_from(page_index)
             .map_err(|_| PdfError::Pdfium("page index exceeds the supported range".to_owned()))?;
-        let page_height = page.height().value;
+        let boundaries = page.boundaries();
+        let crop = boundaries
+            .crop()
+            .or_else(|_| boundaries.media())
+            .map_err(|error| PdfError::Pdfium(error.to_string()))?
+            .bounds;
+        let crop = PdfRect {
+            left: crop.left().value,
+            bottom: crop.bottom().value,
+            right: crop.right().value,
+            top: crop.top().value,
+        };
+        let rotation = page
+            .rotation()
+            .map_err(|error| PdfError::Pdfium(error.to_string()))?
+            .as_degrees() as i32;
         for annotation_index in page.annotations().as_range() {
             let annotation = page
                 .annotations()
@@ -72,14 +90,15 @@ pub(crate) fn list_form_fields(document: &PdfDocument<'_>) -> Result<Vec<FormFie
             let bounds = annotation
                 .bounds()
                 .map_err(|error| PdfError::Pdfium(error.to_string()))?;
-            let bounds = pdf_to_ui_rect(
+            let bounds = pdf_to_visible_rect(
                 PdfRect {
                     left: bounds.left().value,
                     bottom: bounds.bottom().value,
                     right: bounds.right().value,
                     top: bounds.top().value,
                 },
-                page_height,
+                crop,
+                rotation,
             );
             let field_type = field.field_type();
             let mut metadata = FormField {
@@ -170,11 +189,15 @@ pub(crate) fn list_form_fields(document: &PdfDocument<'_>) -> Result<Vec<FormFie
 }
 
 pub(crate) fn flatten_form_fields(document: &mut PdfDocument<'_>) -> Result<(), PdfError> {
-    let page_count = document.pages().len();
-    for index in 0..page_count {
+    let mut pages: Vec<_> = list_form_fields(document)?
+        .into_iter()
+        .map(|field| field.id.page_index)
+        .collect();
+    pages.dedup();
+    for index in pages {
         document
             .pages_mut()
-            .get(index)
+            .get(index as i32)
             .map_err(|error| PdfError::Pdfium(error.to_string()))?
             .flatten()
             .map_err(|error| PdfError::Pdfium(error.to_string()))?;

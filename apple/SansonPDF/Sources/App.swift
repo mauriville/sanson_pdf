@@ -55,6 +55,10 @@ enum SansonApp {
         view.addItem(withTitle: "Fit Page", action: #selector(ViewerWindow.fitPage(_:)), keyEquivalent: "")
         let jump = view.addItem(withTitle: "Go to Page…", action: #selector(ViewerWindow.goToPage(_:)), keyEquivalent: "g")
         jump.keyEquivalentModifierMask = [.command, .option]
+        view.addItem(withTitle: "Highlight Fields", action: #selector(ViewerWindow.toggleFieldHighlights(_:)), keyEquivalent: "")
+
+        let form = addMenu("Form", to: bar)
+        form.addItem(withTitle: "Flatten Form…", action: #selector(ViewerWindow.flattenForm(_:)), keyEquivalent: "")
 
         let window = addMenu("Window", to: bar)
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
@@ -126,6 +130,28 @@ final class ViewerWindow: NSWindow {
     @objc func fitWidth(_ sender: Any?) { model.command = .fitWidth }
     @objc func fitPage(_ sender: Any?) { model.command = .fitPage }
     @objc func goToPage(_ sender: Any?) { model.showPagePicker = model.info != nil }
+    @objc func toggleFieldHighlights(_ sender: Any?) { model.highlightFields.toggle() }
+    @objc func flattenForm(_ sender: Any?) {
+        guard model.canFill, !model.fields.isEmpty else { return }
+        model.canvas?.finishFormEditing()
+        let alert = NSAlert()
+        alert.messageText = "Flatten this form?"
+        alert.informativeText = "Fields and other annotations on form pages become part of the page. You can undo this before closing the PDF."
+        alert.addButton(withTitle: "Flatten")
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        alert.beginSheetModal(for: self) { [weak model] response in
+            if response == .alertFirstButtonReturn { model?.flattenForms() }
+        }
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 48,
+           event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+           model.canvas?.moveFieldFocus(backwards: event.modifierFlags.contains(.shift)) == true {
+            return
+        }
+        super.sendEvent(event)
+    }
     @objc func rotateLeft(_ sender: Any?) { model.apply(.rotate(pages: model.selectedPages, degrees: -90)) }
     @objc func rotateRight(_ sender: Any?) { model.apply(.rotate(pages: model.selectedPages, degrees: 90)) }
     @objc func deletePages(_ sender: Any?) {
@@ -168,7 +194,11 @@ final class ViewerWindow: NSWindow {
         case #selector(rotateLeft(_:)), #selector(rotateRight(_:)),
              #selector(insertPDF(_:)), #selector(extractPages(_:)),
              #selector(savePDFAs(_:)), #selector(duplicatePDF(_:)): return model.canEdit
-        case #selector(savePDF(_:)): return model.canEdit && model.info?.dirty == true
+        case #selector(savePDF(_:)): return model.canFill
+        case #selector(toggleFieldHighlights(_:)):
+            item.state = model.highlightFields ? .on : .off
+            return model.fields.contains(where: \.canFill)
+        case #selector(flattenForm(_:)): return model.canFill && !model.fields.isEmpty
         case #selector(revertPDF(_:)): return model.canEdit && model.info?.dirty == true
         default: return super.validateMenuItem(item)
         }

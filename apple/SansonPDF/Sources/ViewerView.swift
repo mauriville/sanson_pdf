@@ -17,8 +17,9 @@ struct ViewerView: View {
                     sidebar(document)
                         .navigationSplitViewColumnWidth(min: 128, ideal: 164, max: 230)
                 } detail: {
-                    PageCanvas(model: model, document: document)
-                        .id("\(document.id):\(model.revision)")
+                    PageCanvas(model: model, document: document, fields: model.fields,
+                               highlightFields: model.highlightFields)
+                        .id("\(document.id):\(model.pageRevision)")
                         .overlay(alignment: .bottom) {
                             controls(count: Int(document.pageCount))
                                 .padding(.bottom, 18)
@@ -323,7 +324,7 @@ private struct ThumbnailCell: View {
         } isTargeted: { targeted in
             dropTargeted = targeted && model.canEdit
         }
-        .task(id: model.revision) {
+        .task(id: "\(model.info?.id ?? 0):\(model.pageRevision):\(model.fieldVersion(for: page))") {
             image = nil
             let loaded = await model.loadThumbnail(for: page)
             if !Task.isCancelled { image = loaded }

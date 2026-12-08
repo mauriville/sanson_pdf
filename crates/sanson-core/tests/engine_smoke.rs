@@ -366,6 +366,91 @@ fn page_operations_save_extract_merge_and_round_trip() {
 }
 
 #[test]
+fn session_form_edits_coalesce_and_survive_save_and_flatten_undo() {
+    let _pdfium_guard = lock_pdfium();
+    let engine = test_engine();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-files/form-sample.pdf");
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("filled.pdf");
+    let session = block_on(DocumentSession::open(engine.clone(), path, None)).unwrap();
+    let initial = session.info();
+    let fields = &initial.fields;
+    for value in ["First draft", "Final name"] {
+        let changed = session
+            .set_field(fields[0].id, FieldValue::Text(value.to_owned()))
+            .unwrap();
+        assert_eq!(changed.fields[0].value, value);
+        assert_eq!(changed.page_revision, initial.page_revision);
+    }
+    assert_eq!(session.undo().unwrap().fields, *fields);
+    assert_eq!(session.redo().unwrap().fields[0].value, "Final name");
+    for (index, value) in [
+        (1, FieldValue::Checked(true)),
+        (2, FieldValue::Selected(1)),
+        (4, FieldValue::Checked(true)),
+        (5, FieldValue::Selected(1)),
+        (7, FieldValue::Text("Line one\nLine two".to_owned())),
+    ] {
+        let previous = session.info().fields;
+        let edited = session.set_field(fields[index].id, value).unwrap().fields;
+        assert_ne!(edited, previous);
+        assert_eq!(session.undo().unwrap().fields, previous);
+        assert_eq!(session.redo().unwrap().fields, edited);
+    }
+    assert!(matches!(
+        session.set_field(fields[6].id, FieldValue::Text("Invalid".to_owned())),
+        Err(PdfError::ReadOnlyFormField)
+    ));
+    let filled = session.save(output.clone()).unwrap();
+    let reopened = block_on(DocumentSession::open(engine, output, None)).unwrap();
+    assert_eq!(reopened.info().fields, filled.fields);
+    assert!(session.flatten_forms().unwrap().fields.is_empty());
+    let restored = session.undo().unwrap();
+    assert_eq!(restored.fields, filled.fields);
+    assert!(!restored.document.dirty);
+}
+
+#[test]
+fn rotated_widget_coordinates_match_rendered_page() {
+    let _pdfium_guard = lock_pdfium();
+    let engine = test_engine();
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-files/form-sample.pdf");
+    let session = block_on(DocumentSession::open(engine.clone(), fixture, None)).unwrap();
+    let original = session.info();
+    let page = original.document.id;
+    let baseline = block_on(engine.render_page(page, 0, 1.0)).unwrap();
+    let rotated = session
+        .apply(PageEdit::Rotate {
+            pages: vec![0],
+            degrees: 90,
+        })
+        .unwrap();
+    let frame = rotated.fields[0].bounds;
+    let source = original.fields[0].bounds;
+    assert_eq!(frame.left, baseline.height as f32 - source.bottom);
+    assert_eq!(frame.top, source.left);
+    let bitmap = block_on(engine.render_page(page, 0, 1.0)).unwrap();
+    assert_eq!(
+        (bitmap.width, bitmap.height),
+        (baseline.height, baseline.width)
+    );
+    for image in [
+        &bitmap,
+        &block_on(engine.thumbnail(page, 0, baseline.height)).unwrap(),
+    ] {
+        assert!(has_non_white_pixel_in_rect(
+            &image.pixels,
+            image.width,
+            frame.left as u32,
+            frame.top as u32,
+            frame.right as u32,
+            frame.bottom as u32
+        ));
+    }
+}
+
+#[test]
 fn form_fields_can_be_read_filled_and_reopened() {
     let _pdfium_guard = lock_pdfium();
     let directory = tempfile::tempdir().expect("temporary test directory should be created");
