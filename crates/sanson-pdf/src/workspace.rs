@@ -31,7 +31,7 @@ use sanson_core::{
     Bitmap, DocId, DocMeta, Engine, FieldId, FieldValue, FormField, FormFieldKind, PdfError,
     RenderTicket,
     geometry::UiRect,
-    session::{bounded_render_scale, page_order_after_drop},
+    session::{bounded_render_scale, clamp_zoom, fit_zoom, page_order_after_drop, render_bucket},
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,8 +50,6 @@ const THUMBNAIL_ROW_HEIGHT: f32 = 184.0;
 const MAX_PAGE_TEXTURES: usize = 8;
 const MAX_THUMBNAIL_TEXTURES: usize = 72;
 const MAX_RECENT_FILES: usize = 8;
-const MIN_ZOOM: f32 = 0.25;
-const MAX_ZOOM: f32 = 4.0;
 
 struct CachedImage {
     image: Arc<RenderImage>,
@@ -1075,7 +1073,7 @@ impl Workspace {
     }
 
     fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
-        let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        let zoom = clamp_zoom(zoom);
         if (zoom - self.zoom).abs() < 0.001 {
             return;
         }
@@ -1099,20 +1097,12 @@ impl Workspace {
                 .top_item()
                 .min(document.page_sizes.len().saturating_sub(1)),
         )?;
-        if page.width_pt <= 0.0 || page.height_pt <= 0.0 {
-            return None;
-        }
         let bounds = window.bounds();
         let available_width =
             (bounds.size.width.as_f32() - theme::SIDEBAR_WIDTH - theme::PAGE_GUTTER * 2.0 - 48.0)
                 .max(120.0);
-        let width_zoom = available_width / page.width_pt;
-        if fit_page {
-            let available_height = (bounds.size.height.as_f32() - 170.0).max(160.0);
-            Some(width_zoom.min(available_height / page.height_pt))
-        } else {
-            Some(width_zoom)
-        }
+        let available_height = fit_page.then(|| (bounds.size.height.as_f32() - 170.0).max(160.0));
+        fit_zoom(*page, available_width, available_height)
     }
 
     fn request_page_render(&mut self, page: u32, scale_bucket: u32, cx: &mut Context<Self>) {

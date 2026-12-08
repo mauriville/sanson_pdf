@@ -71,7 +71,7 @@ pub(super) fn render(
                 for page in render_range {
                     let (width_pt, height_pt) = page_sizes[page];
                     let scale = bounded_render_scale(width_pt, height_pt, zoom, scale_factor);
-                    let scale_bucket = (scale * 100.0).round().max(1.0) as u32;
+                    let scale_bucket = render_bucket(scale);
                     workspace.request_page_render(page as u32, scale_bucket, cx);
                     if !workspace.thumbnail_images.contains_key(&(page as u32)) {
                         workspace.request_thumbnail(page as u32, cx);
@@ -83,7 +83,7 @@ pub(super) fn render(
                     let (width, height) = display_sizes[page];
                     let (width_pt, height_pt) = page_sizes[page];
                     let scale = bounded_render_scale(width_pt, height_pt, zoom, scale_factor);
-                    let scale_bucket = (scale * 100.0).round().max(1.0) as u32;
+                    let scale_bucket = render_bucket(scale);
                     workspace.page_row(
                         PageRowLayout {
                             page,

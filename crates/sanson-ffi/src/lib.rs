@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use sanson_core::{Engine, PdfError, RenderTicket};
+use sanson_core::{Engine, PdfError, RenderTicket, session};
 
 uniffi::setup_scaffolding!();
 
@@ -29,6 +29,88 @@ impl From<PdfError> for SansonError {
 pub struct PageSize {
     pub width_pt: f32,
     pub height_pt: f32,
+}
+
+impl From<PageSize> for sanson_core::PageSize {
+    fn from(size: PageSize) -> Self {
+        Self {
+            width_pt: size.width_pt,
+            height_pt: size.height_pt,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct PageFrame {
+    pub top: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(uniffi::Object)]
+pub struct PageLayout {
+    layout: session::PageLayout,
+}
+
+#[uniffi::export]
+impl PageLayout {
+    #[uniffi::constructor]
+    pub fn new(pages: Vec<PageSize>, zoom: f32, gap: f32) -> Arc<Self> {
+        let sizes: Vec<_> = pages.into_iter().map(Into::into).collect();
+        Arc::new(Self {
+            layout: session::PageLayout::new(&sizes, zoom, gap),
+        })
+    }
+
+    pub fn frames(&self) -> Vec<PageFrame> {
+        self.layout
+            .frames
+            .iter()
+            .map(|frame| PageFrame {
+                top: frame.top,
+                width: frame.width,
+                height: frame.height,
+            })
+            .collect()
+    }
+
+    pub fn width(&self) -> f32 {
+        self.layout.width
+    }
+
+    pub fn height(&self) -> f32 {
+        self.layout.height
+    }
+
+    /// Half-open range: zero-based start page and page count.
+    pub fn visible_pages(&self, top: f32, height: f32) -> VisiblePages {
+        let range = self.layout.visible_pages(top, height);
+        VisiblePages {
+            start: range.start as u32,
+            count: range.len() as u32,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct VisiblePages {
+    pub start: u32,
+    pub count: u32,
+}
+
+#[uniffi::export]
+pub fn clamp_zoom(zoom: f32) -> f32 {
+    session::clamp_zoom(zoom)
+}
+
+#[uniffi::export]
+pub fn fit_zoom(page: PageSize, width: f32, height: Option<f32>) -> Option<f32> {
+    session::fit_zoom(page.into(), width, height).map(session::clamp_zoom)
+}
+
+#[uniffi::export]
+pub fn render_bucket(scale: f32) -> u32 {
+    session::render_bucket(scale)
 }
 
 #[derive(uniffi::Record)]

@@ -10,12 +10,36 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         Some("bundle-mac") => bundle::mac()?,
         Some("bundle-windows") => bundle::windows()?,
-        Some("apple") => {
-            let script =
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/build-apple-core.sh");
-            let status = Command::new("bash").arg(script).status()?;
+        Some(command @ ("apple" | "mac-app")) => {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+            let status = Command::new("bash")
+                .arg(root.join("scripts/build-apple-core.sh"))
+                .status()?;
             if !status.success() {
                 return Err(format!("Apple core build failed: {status}").into());
+            }
+            if command == "mac-app" {
+                let project = root.join("apple/SansonPDF");
+                let status = Command::new("xcodegen").current_dir(&project).status()?;
+                if !status.success() {
+                    return Err(format!("Xcode project generation failed: {status}").into());
+                }
+                let status = Command::new("xcodebuild")
+                    .current_dir(project)
+                    .args(["-project", "SansonPDF.xcodeproj", "-scheme", "SansonPDF"])
+                    .arg("-derivedDataPath")
+                    .arg(root.join("target/apple-app"))
+                    .args([
+                        "-destination",
+                        "generic/platform=macOS",
+                        "ONLY_ACTIVE_ARCH=NO",
+                        "build",
+                    ])
+                    .status()?;
+                if !status.success() {
+                    return Err(format!("Mac app build failed: {status}").into());
+                }
+                println!("Built target/apple-app/Build/Products/Debug/Sanson PDF.app");
             }
         }
         Some("gen-form-fixture") => {
@@ -28,6 +52,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             eprintln!("Usage: cargo run -p xtask -- bundle-mac");
             eprintln!("Usage: cargo run -p xtask -- bundle-windows");
             eprintln!("Usage: cargo run -p xtask -- apple");
+            eprintln!("Usage: cargo run -p xtask -- mac-app");
             eprintln!("Usage: cargo run -p xtask -- gen-form-fixture");
         }
     }

@@ -6,3 +6,5 @@
 /apple/SansonCore/.build/
 /apple/SansonCore/.swiftpm/
 /apple/SansonCore/Generated/
+/apple/SansonPDF/SansonPDF.xcodeproj/
+/apple/SansonPDF/Info.plist
