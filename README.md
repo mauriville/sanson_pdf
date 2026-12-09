@@ -130,6 +130,9 @@ The Windows icon is embedded in the executable at build time. The macOS bundle i
 
 ## Release bundles
 
+Ready-to-install macOS builds and instructions are in [`releases/`](releases/).
+Use `make release` to build and stage a new DMG and checksum there with Git LFS.
+
 For local use on macOS, build the universal Release app and ad-hoc signed DMG:
 
 ```sh

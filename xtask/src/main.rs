@@ -1,4 +1,6 @@
 mod bundle;
+#[cfg(target_os = "macos")]
+mod release;
 
 use std::{env, error::Error, fmt::Write as _, fs, path::Path, process::Command};
 
@@ -29,9 +31,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return Err(format!("{command} failed: {status}").into());
             }
         }
-        Some(command @ ("apple" | "mac-app" | "mac-release" | "bundle-mac")) => {
-            let release = matches!(command, "mac-release" | "bundle-mac");
+        Some(command @ ("apple" | "mac-app" | "mac-release" | "bundle-mac" | "release")) => {
+            if !cfg!(target_os = "macos") {
+                return Err(format!("{command} must run on macOS").into());
+            }
+            let release_build = matches!(command, "mac-release" | "bundle-mac" | "release");
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+            fs::create_dir_all(root.join("target"))?;
+            let build_lock = fs::File::create(root.join("target/apple-build.lock"))?;
+            build_lock.lock()?;
+            #[cfg(target_os = "macos")]
+            if command == "release" {
+                release::preflight(&root)?;
+            }
             let status = Command::new("bash")
                 .arg(root.join("scripts/build-apple-core.sh"))
                 .status()?;
@@ -47,21 +59,36 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let status = Command::new("xcodebuild")
                     .current_dir(project)
                     .args(["-project", "SansonPDF.xcodeproj", "-scheme", "SansonPDF"])
-                    .args(["-configuration", if release { "Release" } else { "Debug" }])
+                    .args([
+                        "-configuration",
+                        if release_build { "Release" } else { "Debug" },
+                    ])
                     .arg("-derivedDataPath")
                     .arg(root.join("target/apple-app"))
                     .args([
                         "-destination",
                         "generic/platform=macOS",
                         "ONLY_ACTIVE_ARCH=NO",
+                        concat!(
+                            "MARKETING_VERSION=",
+                            env!("CARGO_PKG_VERSION_MAJOR"),
+                            ".",
+                            env!("CARGO_PKG_VERSION_MINOR"),
+                            ".",
+                            env!("CARGO_PKG_VERSION_PATCH")
+                        ),
                         "build",
                     ])
                     .status()?;
                 if !status.success() {
                     return Err(format!("Mac app build failed: {status}").into());
                 }
-                if release {
+                if release_build {
                     bundle::mac()?;
+                    #[cfg(target_os = "macos")]
+                    if command == "release" {
+                        release::stage(&root)?;
+                    }
                 } else {
                     println!("Built target/apple-app/Build/Products/Debug/Sanson PDF.app");
                 }
@@ -75,6 +102,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         _ => {
             eprintln!("Usage: cargo run -p xtask -- icons");
             eprintln!("Usage: cargo run -p xtask -- mac-release");
+            eprintln!("Usage: cargo run -p xtask -- release");
             eprintln!("Usage: cargo run -p xtask -- windows-core");
             eprintln!("Usage: cargo run -p xtask -- windows-app");
             eprintln!("Usage: cargo run -p xtask -- windows-install");

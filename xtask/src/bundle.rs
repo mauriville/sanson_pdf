@@ -9,7 +9,9 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub fn mac_dmg_name() -> String {
+    format!("Sanson-PDF-{}-mac-universal.dmg", env!("CARGO_PKG_VERSION"))
+}
 
 pub fn mac() -> Result<(), Box<dyn Error>> {
     #[cfg(target_os = "macos")]
@@ -74,7 +76,7 @@ fn bundle_mac() -> Result<(), Box<dyn Error>> {
             .arg(&app),
     )?;
 
-    let dmg_name = format!("Sanson-PDF-{VERSION}-mac-universal.dmg");
+    let dmg_name = mac_dmg_name();
     let dmg = bundle_dir.join(&dmg_name);
     remove_if_exists(&dmg)?;
     let dmg_stage = bundle_dir.join("mac-dmg-stage");
