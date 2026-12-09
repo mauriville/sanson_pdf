@@ -45,6 +45,7 @@ public sealed partial class MainWindow : Window
         this.app = app;
         this.preferences = preferences;
         InitializeComponent();
+        ExtendsContentIntoTitleBar = true;
         Title = "Sanson PDF";
         SystemBackdrop = new MicaBackdrop();
         Root.Loaded += (_, _) => { ApplyChromeTheme(); Root.ActualThemeChanged += (_, _) => ApplyChromeTheme(); };
@@ -273,8 +274,35 @@ public sealed partial class MainWindow : Window
     {
         highlightFields = preferences.Settings.HighlightFields;
         HighlightFieldsItem.IsChecked = highlightFields;
-        ThumbnailColumn.Width = new GridLength(preferences.Settings.ThumbnailWidth + 46);
+        ApplySidebar(preferences.Settings.ShowSidebar);
         pageCanvas?.RefreshOverlays();
+    }
+
+    private void ApplySidebar(bool show)
+    {
+        SidebarItem.IsChecked = show;
+        Thumbnails.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ThumbnailColumn.Width = new GridLength(show ? preferences.Settings.ThumbnailWidth + 46 : 0);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SidebarButton,
+            show ? "Hide sidebar" : "Show sidebar");
+        ToolTipService.SetToolTip(SidebarButton,
+            show ? "Hide sidebar (Ctrl+Shift+L)" : "Show sidebar (Ctrl+Shift+L)");
+        pageCanvas?.Update();
+    }
+
+    private void OnToggleSidebar(object sender, RoutedEventArgs args)
+    {
+        bool show = !preferences.Settings.ShowSidebar;
+        try
+        {
+            preferences.UpdateSettings(preferences.Settings with { ShowSidebar = show });
+            ApplySidebar(show);
+        }
+        catch (Exception error)
+        {
+            ApplySidebar(!show);
+            ShowRenderError(ErrorMessage(error));
+        }
     }
 
     private async void OnSettings(object sender, RoutedEventArgs args)
@@ -294,7 +322,8 @@ public sealed partial class MainWindow : Window
             string? location = string.IsNullOrWhiteSpace(folder.Text) ? null : Path.GetFullPath(folder.Text.Trim());
             if (location is not null) Directory.CreateDirectory(location);
             preferences.UpdateSettings(new ViewerSettings(zoom.SelectedIndex == 0,
-                highlight.IsChecked == true, 80 + 30 * thumbnails.SelectedIndex, location));
+                highlight.IsChecked == true, current.ShowSidebar,
+                80 + 30 * thumbnails.SelectedIndex, location));
             ApplyViewerSettings();
         }
         catch (Exception error) { ShowRenderError(ErrorMessage(error)); }

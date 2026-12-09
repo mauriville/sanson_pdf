@@ -5,7 +5,7 @@ namespace SansonPDF;
 internal sealed record ReadingPosition(uint Page, float Zoom);
 internal sealed record RecentDocument(string Path, ReadingPosition Position);
 internal sealed record ViewerSettings(bool FitWidth = true, bool HighlightFields = true,
-    int ThumbnailWidth = 110, string? SignatureFolder = null);
+    bool ShowSidebar = true, int ThumbnailWidth = 110, string? SignatureFolder = null);
 
 internal sealed class Preferences
 {

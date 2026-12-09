@@ -5,131 +5,138 @@
     <Grid x:Name="Root" AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
         <Grid.Resources>
             <SolidColorBrush x:Key="SansonHairline" Color="#26808080" />
-            <SolidColorBrush x:Key="SansonSecondaryText" Color="#FF6E6E6E" />
         </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource SansonHairline}">
-            <Grid x:Name="Toolbar" MinHeight="44" Padding="6,2" ColumnSpacing="6">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-
-            <MenuBar x:Name="WindowMenus" Background="Transparent" VerticalAlignment="Center">
-                <MenuBarItem Title="File">
-                    <MenuFlyoutItem Text="Open…" Click="OnOpen">
-                        <MenuFlyoutItem.KeyboardAccelerators>
-                            <KeyboardAccelerator Key="O" Modifiers="Control" />
-                        </MenuFlyoutItem.KeyboardAccelerators>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutSubItem x:Name="RecentMenu" Text="Open Recent" />
-                    <MenuFlyoutItem Text="Standalone Tools…" Click="OnStandaloneTools" />
-                    <MenuFlyoutItem Text="New from Images…" Click="OnCreatePdf" />
-                    <MenuFlyoutItem Text="Export As…" Click="OnExport" />
-                    <MenuFlyoutItem Text="Password Protect…" Click="OnProtect" />
-                    <MenuFlyoutItem Text="Remove Password…" Click="OnUnlock" />
-                    <MenuFlyoutItem Text="Repair PDF…" Click="OnRepair" />
-                    <MenuFlyoutItem Text="Settings…" Click="OnSettings" />
-                    <MenuFlyoutSeparator />
-                    <MenuFlyoutItem x:Name="SaveItem" Text="Save" Click="OnSave">
-                        <MenuFlyoutItem.KeyboardAccelerators>
-                            <KeyboardAccelerator Key="S" Modifiers="Control" />
-                        </MenuFlyoutItem.KeyboardAccelerators>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutItem x:Name="SaveAsItem" Text="Save As…" Click="OnSaveAs">
-                        <MenuFlyoutItem.KeyboardAccelerators>
-                            <KeyboardAccelerator Key="S" Modifiers="Control,Shift" />
-                        </MenuFlyoutItem.KeyboardAccelerators>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutItem x:Name="RevertItem" Text="Revert to Saved…" Click="OnRevert" />
-                    <MenuFlyoutSeparator />
-                    <MenuFlyoutItem Text="Close" Click="OnClose">
-                        <MenuFlyoutItem.KeyboardAccelerators>
-                            <KeyboardAccelerator Key="W" Modifiers="Control" />
-                        </MenuFlyoutItem.KeyboardAccelerators>
-                    </MenuFlyoutItem>
-                </MenuBarItem>
-                <MenuBarItem Title="Edit">
-                    <MenuFlyoutItem x:Name="UndoItem" Text="Undo" Click="OnUndo" />
-                    <MenuFlyoutItem x:Name="RedoItem" Text="Redo" Click="OnRedo" />
-                </MenuBarItem>
-                <MenuBarItem x:Name="PageMenu" Title="Page">
-                    <MenuFlyoutItem Text="Rotate Left" Click="OnRotateLeft" />
-                    <MenuFlyoutItem Text="Rotate Right" Click="OnRotateRight" />
-                    <MenuFlyoutItem Text="Delete Pages" Click="OnDeletePages" />
-                    <MenuFlyoutItem Text="Extract Pages…" Click="OnExtract" />
-                    <MenuFlyoutItem Text="Insert PDF…" Click="OnInsert" />
-                    <MenuFlyoutItem Text="Split Document…" Click="OnSplit" />
-                </MenuBarItem>
-                <MenuBarItem Title="View">
-                    <MenuFlyoutItem Text="Actual Size" Click="OnActualSize">
-                        <MenuFlyoutItem.KeyboardAccelerators>
-                            <KeyboardAccelerator Key="Number0" Modifiers="Control" />
-                        </MenuFlyoutItem.KeyboardAccelerators>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Fit Width" Click="OnFitWidth" />
-                    <MenuFlyoutItem Text="Fit Page" Click="OnFitPage" />
-                    <MenuFlyoutItem Text="Go to Page…" Click="OnGoToPage">
-                        <MenuFlyoutItem.KeyboardAccelerators>
-                            <KeyboardAccelerator Key="G" Modifiers="Control" />
-                        </MenuFlyoutItem.KeyboardAccelerators>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutSeparator />
-                    <ToggleMenuFlyoutItem x:Name="HighlightFieldsItem" Text="Highlight Fields" IsChecked="True" Click="OnHighlightFields" />
-                    <MenuFlyoutItem Text="Page Appearance" Click="OnPageAppearance">
-                        <MenuFlyoutItem.KeyboardAccelerators>
-                            <KeyboardAccelerator Key="I" Modifiers="Control,Menu" />
-                        </MenuFlyoutItem.KeyboardAccelerators>
-                    </MenuFlyoutItem>
-                </MenuBarItem>
-                <MenuBarItem Title="Form">
-                    <MenuFlyoutItem x:Name="FlattenItem" Text="Flatten Form…" Click="OnFlatten" />
-                    <MenuFlyoutItem x:Name="SignaturesItem" Text="Signatures…" Click="OnSignatures" />
-                </MenuBarItem>
-            </MenuBar>
-
-            <TextBlock x:Name="ChromeTitle" Grid.Column="1" VerticalAlignment="Center"
-                       HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"
-                       />
-
-            <StackPanel x:Name="ToolbarActions" Grid.Column="2" Orientation="Horizontal"
-                        VerticalAlignment="Center" Spacing="2">
-                <Button x:Name="SignatureButton" Background="Transparent" BorderThickness="0" Padding="8,6"
-                        AutomationProperties.Name="Signatures" ToolTipService.ToolTip="Signatures" Click="OnSignatures">
-                    <FontIcon Glyph="&#xE70F;" FontSize="15" />
-                </Button>
-                <Button x:Name="PageActionsButton" Background="Transparent" BorderThickness="0" Padding="8,6"
-                        AutomationProperties.Name="Page Actions" ToolTipService.ToolTip="Page Actions">
-                    <FontIcon Glyph="&#xE7C3;" FontSize="15" />
-                    <Button.Flyout>
-                        <MenuFlyout>
+        <TitleBar x:Name="WindowChrome" AutomationProperties.Name="Sanson PDF title bar">
+            <TitleBar.Content>
+                <TextBlock x:Name="ChromeTitle" VerticalAlignment="Center" HorizontalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+            </TitleBar.Content>
+            <TitleBar.LeftHeader>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="2">
+                    <Button x:Name="SidebarButton" Background="Transparent" BorderThickness="0" Padding="8,6"
+                            AutomationProperties.Name="Show sidebar" ToolTipService.ToolTip="Show sidebar (Ctrl+Shift+L)"
+                            Click="OnToggleSidebar">
+                        <FontIcon Glyph="&#xE700;" FontSize="15" />
+                    </Button>
+                    <MenuBar x:Name="WindowMenus" Background="Transparent" VerticalAlignment="Center" Margin="4,0,0,0">
+                        <MenuBarItem Title="File">
+                            <MenuFlyoutItem Text="Open…" Click="OnOpen">
+                                <MenuFlyoutItem.KeyboardAccelerators>
+                                    <KeyboardAccelerator Key="O" Modifiers="Control" />
+                                </MenuFlyoutItem.KeyboardAccelerators>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutSubItem x:Name="RecentMenu" Text="Open Recent" />
+                            <MenuFlyoutItem Text="Standalone Tools…" Click="OnStandaloneTools" />
+                            <MenuFlyoutItem Text="New from Images…" Click="OnCreatePdf" />
+                            <MenuFlyoutItem Text="Export As…" Click="OnExport" />
+                            <MenuFlyoutItem Text="Password Protect…" Click="OnProtect" />
+                            <MenuFlyoutItem Text="Remove Password…" Click="OnUnlock" />
+                            <MenuFlyoutItem Text="Repair PDF…" Click="OnRepair" />
+                            <MenuFlyoutItem Text="Settings…" Click="OnSettings" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem x:Name="SaveItem" Text="Save" Click="OnSave">
+                                <MenuFlyoutItem.KeyboardAccelerators>
+                                    <KeyboardAccelerator Key="S" Modifiers="Control" />
+                                </MenuFlyoutItem.KeyboardAccelerators>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem x:Name="SaveAsItem" Text="Save As…" Click="OnSaveAs">
+                                <MenuFlyoutItem.KeyboardAccelerators>
+                                    <KeyboardAccelerator Key="S" Modifiers="Control,Shift" />
+                                </MenuFlyoutItem.KeyboardAccelerators>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem x:Name="RevertItem" Text="Revert to Saved…" Click="OnRevert" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Close" Click="OnClose">
+                                <MenuFlyoutItem.KeyboardAccelerators>
+                                    <KeyboardAccelerator Key="W" Modifiers="Control" />
+                                </MenuFlyoutItem.KeyboardAccelerators>
+                            </MenuFlyoutItem>
+                        </MenuBarItem>
+                        <MenuBarItem Title="Edit">
+                            <MenuFlyoutItem x:Name="UndoItem" Text="Undo" Click="OnUndo" />
+                            <MenuFlyoutItem x:Name="RedoItem" Text="Redo" Click="OnRedo" />
+                        </MenuBarItem>
+                        <MenuBarItem x:Name="PageMenu" Title="Page">
                             <MenuFlyoutItem Text="Rotate Left" Click="OnRotateLeft" />
                             <MenuFlyoutItem Text="Rotate Right" Click="OnRotateRight" />
-                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Delete Pages" Click="OnDeletePages" />
+                            <MenuFlyoutItem Text="Extract Pages…" Click="OnExtract" />
                             <MenuFlyoutItem Text="Insert PDF…" Click="OnInsert" />
-                            <MenuFlyoutItem x:Name="DeleteToolItem" Text="Delete Pages" Click="OnDeletePages" />
-                        </MenuFlyout>
-                    </Button.Flyout>
-                </Button>
-                <Button x:Name="UnlockButton" Visibility="Collapsed" Background="Transparent" BorderThickness="0" Padding="8,6"
-                        AutomationProperties.Name="Remove Password" ToolTipService.ToolTip="Export an unlocked copy" Click="OnUnlock">
-                    <FontIcon Glyph="&#xE72E;" FontSize="16" />
-                </Button>
-                <ProgressRing x:Name="ToolbarProgress" IsActive="False" Visibility="Collapsed"
-                              Width="18" Height="18" AutomationProperties.Name="Working on PDF" />
-                <ToggleButton x:Name="AppearanceTool" Padding="8,6" AutomationProperties.Name="Page Appearance"
-                              Background="Transparent" BorderThickness="0"
-                              ToolTipService.ToolTip="Page Appearance" Click="OnPageAppearance">
-                    <FontIcon Glyph="&#xE71D;" FontSize="15" />
-                </ToggleButton>
-            </StackPanel>
-            </Grid>
-        </Border>
+                            <MenuFlyoutItem Text="Split Document…" Click="OnSplit" />
+                        </MenuBarItem>
+                        <MenuBarItem Title="View">
+                            <ToggleMenuFlyoutItem x:Name="SidebarItem" Text="Show Sidebar" IsChecked="True" Click="OnToggleSidebar">
+                                <ToggleMenuFlyoutItem.KeyboardAccelerators>
+                                    <KeyboardAccelerator Key="L" Modifiers="Control,Shift" />
+                                </ToggleMenuFlyoutItem.KeyboardAccelerators>
+                            </ToggleMenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Actual Size" Click="OnActualSize">
+                                <MenuFlyoutItem.KeyboardAccelerators>
+                                    <KeyboardAccelerator Key="Number0" Modifiers="Control" />
+                                </MenuFlyoutItem.KeyboardAccelerators>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="Fit Width" Click="OnFitWidth" />
+                            <MenuFlyoutItem Text="Fit Page" Click="OnFitPage" />
+                            <MenuFlyoutItem Text="Go to Page…" Click="OnGoToPage">
+                                <MenuFlyoutItem.KeyboardAccelerators>
+                                    <KeyboardAccelerator Key="G" Modifiers="Control" />
+                                </MenuFlyoutItem.KeyboardAccelerators>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <ToggleMenuFlyoutItem x:Name="HighlightFieldsItem" Text="Highlight Fields" IsChecked="True" Click="OnHighlightFields" />
+                            <MenuFlyoutItem Text="Page Appearance" Click="OnPageAppearance">
+                                <MenuFlyoutItem.KeyboardAccelerators>
+                                    <KeyboardAccelerator Key="A" Modifiers="Control,Shift" />
+                                </MenuFlyoutItem.KeyboardAccelerators>
+                            </MenuFlyoutItem>
+                        </MenuBarItem>
+                        <MenuBarItem Title="Form">
+                            <MenuFlyoutItem x:Name="FlattenItem" Text="Flatten Form…" Click="OnFlatten" />
+                            <MenuFlyoutItem x:Name="SignaturesItem" Text="Signatures…" Click="OnSignatures" />
+                        </MenuBarItem>
+                    </MenuBar>
+                </StackPanel>
+            </TitleBar.LeftHeader>
+
+            <TitleBar.RightHeader>
+                <StackPanel x:Name="ToolbarActions" Orientation="Horizontal" VerticalAlignment="Center" Spacing="2">
+                    <Button x:Name="SignatureButton" Background="Transparent" BorderThickness="0" Padding="8,6"
+                            AutomationProperties.Name="Signatures" ToolTipService.ToolTip="Signatures" Click="OnSignatures">
+                        <FontIcon Glyph="&#xE70F;" FontSize="15" />
+                    </Button>
+                    <Button x:Name="PageActionsButton" Background="Transparent" BorderThickness="0" Padding="8,6"
+                            AutomationProperties.Name="Page Actions" ToolTipService.ToolTip="Page Actions">
+                        <FontIcon Glyph="&#xE7C3;" FontSize="15" />
+                        <Button.Flyout>
+                            <MenuFlyout>
+                                <MenuFlyoutItem Text="Rotate Left" Click="OnRotateLeft" />
+                                <MenuFlyoutItem Text="Rotate Right" Click="OnRotateRight" />
+                                <MenuFlyoutSeparator />
+                                <MenuFlyoutItem Text="Insert PDF…" Click="OnInsert" />
+                                <MenuFlyoutItem x:Name="DeleteToolItem" Text="Delete Pages" Click="OnDeletePages" />
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
+                    <Button x:Name="UnlockButton" Visibility="Collapsed" Background="Transparent" BorderThickness="0" Padding="8,6"
+                            AutomationProperties.Name="Remove Password" ToolTipService.ToolTip="Export an unlocked copy" Click="OnUnlock">
+                        <FontIcon Glyph="&#xE72E;" FontSize="15" />
+                    </Button>
+                    <ProgressRing x:Name="ToolbarProgress" IsActive="False" Visibility="Collapsed"
+                                  Width="18" Height="18" AutomationProperties.Name="Working on PDF" />
+                    <ToggleButton x:Name="AppearanceTool" Padding="8,6" AutomationProperties.Name="Page Appearance"
+                                  Background="Transparent" BorderThickness="0"
+                                  ToolTipService.ToolTip="Page Appearance (Ctrl+Shift+A)" Click="OnPageAppearance">
+                        <FontIcon Glyph="&#xE71D;" FontSize="15" />
+                    </ToggleButton>
+                </StackPanel>
+            </TitleBar.RightHeader>
+        </TitleBar>
 
         <Grid x:Name="DocumentView" Grid.Row="1" Visibility="Collapsed">
             <Grid.ColumnDefinitions>

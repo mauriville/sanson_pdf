@@ -13,8 +13,8 @@ public sealed partial class MainWindow
     {
         bool dark = Root.ActualTheme == ElementTheme.Dark;
         ChromeTitle.Foreground = new SolidColorBrush(dark
-            ? Microsoft.UI.ColorHelper.FromArgb(0xB0, 0xFF, 0xFF, 0xFF)
-            : Microsoft.UI.ColorHelper.FromArgb(0xB0, 0x00, 0x00, 0x00));
+            ? Microsoft.UI.ColorHelper.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)
+            : Microsoft.UI.ColorHelper.FromArgb(0xCC, 0x00, 0x00, 0x00));
         AppWindow.TitleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
         AppWindow.TitleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
         AppWindow.TitleBar.ButtonForegroundColor = dark ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
