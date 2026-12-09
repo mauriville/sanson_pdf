@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Sanson.Core;
 using Windows.System;
 
@@ -25,20 +26,22 @@ public sealed partial class MainWindow
             var control = CreateField(field);
             if (control is null) continue;
             var bounds = field.Bounds;
+            double width = Math.Max(1, bounds.Right - bounds.Left);
             double height = Math.Max(1, bounds.Bottom - bounds.Top);
-            control.Width = Math.Max(1, bounds.Right - bounds.Left);
-            // Radio, check, and combo controls have a minimum visual size; give them
-            // room instead of clipping the glyph.
-            bool compact = field.Kind is FormFieldKind.RadioButton or FormFieldKind.Checkbox
-                or FormFieldKind.ComboBox or FormFieldKind.ListBox;
-            control.Height = compact ? Math.Max(20, height) : height;
+            bool toggle = field.Kind is FormFieldKind.RadioButton or FormFieldKind.Checkbox;
+            // Check boxes and radios must fit inside their PDF widget box, which is
+            // often smaller than a stock WinUI control.
+            control.Width = toggle ? Math.Min(width, 16) : width;
+            control.Height = toggle ? Math.Min(height, 16) : height;
             control.MinWidth = control.MinHeight = 0;
-            control.Padding = compact ? new Thickness(0) : new Thickness(4, 0, 4, 0);
-            if (field.Kind is FormFieldKind.ListBox) control.Padding = new Thickness(0);
-            control.BorderThickness = new Thickness(field.Kind is FormFieldKind.ListBox ? 0 : highlightFields ? 1 : 0);
-            if (highlightFields)
-                control.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.DodgerBlue);
-            control.FontSize = Math.Clamp(height * 0.55, 9, 16);
+            control.Padding = toggle ? new Thickness(0) : new Thickness(4, 0, 4, 0);
+            bool frame = field.Kind is FormFieldKind.Text or FormFieldKind.ComboBox or FormFieldKind.ListBox;
+            control.BorderThickness = new Thickness(frame ? 1 : 0);
+            if (frame)
+                control.BorderBrush = highlightFields
+                    ? new SolidColorBrush(Microsoft.UI.Colors.DodgerBlue)
+                    : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(0x40, 0x20, 0x20, 0x20));
+            control.FontSize = Math.Clamp(height * 0.5, 9, 16);
             control.Tag = field.Id;
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, field.Name);
             Canvas.SetLeft(control, bounds.Left);
@@ -50,26 +53,31 @@ public sealed partial class MainWindow
         return layer.Children.Count == 0 ? null : layer;
     }
 
+    private static readonly SolidColorBrush FieldPaper = new(Microsoft.UI.Colors.White);
+    private static readonly SolidColorBrush FieldAccent =
+        new(Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x00, 0x67, 0xC0));
+    private static readonly SolidColorBrush FieldOutline =
+        new(Microsoft.UI.ColorHelper.FromArgb(0x8C, 0x40, 0x40, 0x40));
+
     private Control? CreateField(FormField field)
     {
         switch (field.Kind)
         {
             case FormFieldKind.Text when field.Password:
-                var password = new PasswordBox { Password = field.Value };
+                var password = new PasswordBox { Password = field.Value, Background = FieldPaper };
                 TrackText(field, password, () => password.Password, callback => password.PasswordChanged += callback);
                 return password;
             case FormFieldKind.Text:
-                var text = new TextBox { Text = field.Value, AcceptsReturn = field.Multiline };
+                var text = new TextBox
+                {
+                    Text = field.Value, AcceptsReturn = field.Multiline,
+                    Background = FieldPaper, VerticalContentAlignment = VerticalAlignment.Center
+                };
                 TrackText(field, text, () => text.Text, callback => text.TextChanged += (_, _) => callback(text, new RoutedEventArgs()));
                 return text;
             case FormFieldKind.Checkbox:
-                var check = new CheckBox { IsChecked = field.Checked };
-                check.Click += (_, _) => QueueField(field.Id, new FieldValue.Checked(check.IsChecked == true));
-                return check;
             case FormFieldKind.RadioButton:
-                var radio = new RadioButton { IsChecked = field.Checked, GroupName = field.Name };
-                radio.Click += (_, _) => QueueField(field.Id, new FieldValue.Checked(true));
-                return radio;
+                return CreateToggle(field);
             case FormFieldKind.ComboBox:
             case FormFieldKind.ListBox:
                 if (field.Options.Length == 0) return null;
@@ -80,6 +88,54 @@ public sealed partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// A small painted check box or radio button. Stock WinUI toggles clip at the
+    /// compact sizes that PDF widgets use, so the mark is drawn with a border.
+    /// </summary>
+    private Control CreateToggle(FormField field)
+    {
+        bool radio = field.Kind == FormFieldKind.RadioButton;
+        var mark = new TextBlock
+        {
+            Text = radio ? "\u25CF" : "\u2713",
+            FontSize = 10,
+            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = field.Checked ? Visibility.Visible : Visibility.Collapsed
+        };
+        var box = new Border
+        {
+            Width = 15, Height = 15,
+            CornerRadius = new CornerRadius(radio ? 7.5 : 3),
+            BorderThickness = new Thickness(1),
+            BorderBrush = FieldOutline,
+            Background = FieldPaper,
+            Child = mark,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var button = new Button
+        {
+            Content = box,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0), Padding = new Thickness(0),
+            MinWidth = 0, MinHeight = 0
+        };
+        void Show(bool on)
+        {
+            box.Background = on ? FieldAccent : FieldPaper;
+            mark.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        }
+        Show(field.Checked);
+        button.Click += (_, _) =>
+        {
+            bool on = radio || box.Background != FieldAccent;
+            Show(on);
+            QueueField(field.Id, new FieldValue.Checked(on));
+        };
+        return button;
+    }
     private void SelectorSetup(FormField field, out Microsoft.UI.Xaml.Controls.Primitives.Selector selector)
     {
         // PDF list boxes can hold long lists on one page. A combo box keeps the
