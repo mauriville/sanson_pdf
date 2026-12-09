@@ -144,8 +144,6 @@ public sealed partial class MainWindow : Window
             .Select(index => new ThumbnailPage((uint)index)).ToArray();
         if (info.Encrypted)
             Title = $"{Path.GetFileName(Source)} (read-only) — Sanson PDF";
-        preferences.Remember(Source!, preferences.PositionFor(Source!) ?? new ReadingPosition(0, 0));
-        app.RefreshRecentMenus();
         SetLoading(false);
         EmptyState.Visibility = Visibility.Collapsed;
         DocumentView.Visibility = Visibility.Visible;
@@ -201,18 +199,33 @@ public sealed partial class MainWindow : Window
 
     internal void ShowOpenError(string message)
     {
-        if (session is not null && pageCanvas is not null)
+        if (session is not null && state is not null)
         {
             ShowRenderError(message);
             return;
         }
         session?.Dispose();
         session = null;
+        pageCanvas?.Dispose();
+        pageCanvas = null;
+        state = null;
+        document = null;
+        initializedView = false;
+        currentPage = 0;
+        foreach (var request in thumbnailRequests.Values) request.Cancel();
+        thumbnailRequests.Clear();
+        thumbnails.Clear();
+        thumbnailOrder.Clear();
+        Thumbnails.ItemsSource = null;
+        DocumentView.Visibility = Visibility.Collapsed;
+        EmptyState.Visibility = Visibility.Visible;
         SetLoading(false);
         Status.Text = message;
         Source = null;
         Title = "Sanson PDF";
         ChromeTitle.Text = Title;
+        UpdateEditCommands();
+        UpdateNavigation();
     }
 
     private void ShowRenderError(string message)

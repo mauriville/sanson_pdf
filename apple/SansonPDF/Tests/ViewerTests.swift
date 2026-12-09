@@ -373,6 +373,33 @@ final class ViewerTests: XCTestCase {
     }
 
     @MainActor
+    func testDismissingFormEditErrorAllowsLaterEditsAndSave() async throws {
+        let model = ViewerModel(source: fixture(named: "form-sample.pdf"))
+        model.open()
+        defer { model.close() }
+        try await waitForOpen(model)
+
+        model.submitField(
+            FieldId(pageIndex: UInt32.max, annotationIndex: 0),
+            value: .text(value: "invalid")
+        )
+        await model.editTask?.value
+        XCTAssertNotNil(model.actionError)
+        let blockedByFailure = await model.settleFormEdits()
+        XCTAssertFalse(blockedByFailure)
+
+        model.dismissActionError()
+        let canProceed = await model.settleFormEdits()
+        XCTAssertTrue(canProceed)
+
+        let name = try XCTUnwrap(model.fields.first { $0.name == "Name" })
+        model.submitField(name.id, value: .text(value: "Recovered"))
+        await model.editTask?.value
+        XCTAssertNil(model.actionError)
+        XCTAssertEqual(model.fields.first { $0.id == name.id }?.value, "Recovered")
+    }
+
+    @MainActor
     private func waitForOpen(_ model: ViewerModel) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         while model.loading && ContinuousClock.now < deadline {

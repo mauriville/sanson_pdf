@@ -175,6 +175,20 @@ fn opens_and_renders_the_sample_pdf_on_the_worker() {
         Err(PdfError::InvalidScale)
     ));
     assert!(matches!(
+        block_on(engine.render_page(meta.id, 0, 10.0)),
+        Err(PdfError::RenderTooLarge)
+    ));
+    assert!(matches!(
+        block_on(engine.thumbnail(meta.id, 0, 6_000)),
+        Err(PdfError::RenderTooLarge)
+    ));
+    assert_eq!(
+        block_on(engine.render_page(meta.id, 0, 0.5))
+            .expect("worker should continue after a rejected oversized render")
+            .width,
+        306
+    );
+    assert!(matches!(
         block_on(engine.render_page(meta.id, 1, 0.5)),
         Err(PdfError::PageOutOfBounds {
             page: 1,
@@ -762,15 +776,15 @@ fn split_and_image_conversion_tools_round_trip_pdf_pages() {
         &engine,
         &source_path,
         &rendered_directory,
-        72.0,
+        300.0,
         PdfImageFormat::Png,
         None,
     ))
     .expect("PDF pages should render to image files");
     assert_eq!(rendered.len(), 4);
     let first_page = image::open(&rendered[0]).expect("rendered page image should decode");
-    assert_eq!(first_page.width(), 612);
-    assert_eq!(first_page.height(), 792);
+    assert_eq!(first_page.width(), 2550);
+    assert_eq!(first_page.height(), 3300);
 
     let first_image_path = directory.path().join("first.png");
     let second_image_path = directory.path().join("second.jpg");

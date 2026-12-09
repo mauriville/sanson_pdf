@@ -8,7 +8,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             generate_icons()?;
             println!("Generated Windows and macOS icons in assets/app-icon/");
         }
-        Some("bundle-windows") => bundle::windows()?,
         Some(command @ ("windows-core" | "windows-app" | "windows-install")) => {
             if !cfg!(windows) {
                 return Err(format!("{command} must run on Windows").into());
@@ -76,7 +75,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         _ => {
             eprintln!("Usage: cargo run -p xtask -- icons");
             eprintln!("Usage: cargo run -p xtask -- mac-release");
-            eprintln!("Usage: cargo run -p xtask -- bundle-windows");
             eprintln!("Usage: cargo run -p xtask -- windows-core");
             eprintln!("Usage: cargo run -p xtask -- windows-app");
             eprintln!("Usage: cargo run -p xtask -- windows-install");

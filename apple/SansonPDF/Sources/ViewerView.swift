@@ -106,9 +106,9 @@ struct ViewerView: View {
         }
         .alert("Couldn’t complete PDF action", isPresented: Binding(
             get: { model.actionError != nil },
-            set: { if !$0 { model.actionError = nil } }
+            set: { if !$0 { model.dismissActionError() } }
         )) {
-            Button("OK", role: .cancel) { model.actionError = nil }
+            Button("OK", role: .cancel) { model.dismissActionError() }
         } message: {
             Text(model.actionError ?? "")
         }

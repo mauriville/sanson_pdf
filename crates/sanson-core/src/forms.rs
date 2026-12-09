@@ -57,39 +57,59 @@ pub enum FieldValue {
 
 pub(crate) fn list_form_fields(document: &PdfDocument<'_>) -> Result<Vec<FormField>, PdfError> {
     let mut result = Vec::new();
-    for (page_index, page) in document.pages().iter().enumerate() {
+    for (page_number, page) in document.pages().iter().enumerate() {
         if page.annotations().is_empty() {
             continue;
         }
-        let page_index = u32::try_from(page_index)
-            .map_err(|_| PdfError::Pdfium("page index exceeds the supported range".to_owned()))?;
+        let page_index = match u32::try_from(page_number) {
+            Ok(index) => index,
+            Err(_) => {
+                tracing::warn!(
+                    page_number,
+                    "Skipping form fields on page with unsupported index"
+                );
+                continue;
+            }
+        };
         let boundaries = page.boundaries();
-        let crop = boundaries
-            .crop()
-            .or_else(|_| boundaries.media())
-            .map_err(|error| PdfError::Pdfium(error.to_string()))?
-            .bounds;
+        let crop = match boundaries.crop().or_else(|_| boundaries.media()) {
+            Ok(crop) => crop.bounds,
+            Err(error) => {
+                tracing::warn!(page_index, %error, "Skipping form fields on page with invalid bounds");
+                continue;
+            }
+        };
         let crop = PdfRect {
             left: crop.left().value,
             bottom: crop.bottom().value,
             right: crop.right().value,
             top: crop.top().value,
         };
-        let rotation = page
-            .rotation()
-            .map_err(|error| PdfError::Pdfium(error.to_string()))?
-            .as_degrees() as i32;
+        let rotation = match page.rotation() {
+            Ok(rotation) => rotation.as_degrees() as i32,
+            Err(error) => {
+                tracing::warn!(page_index, %error, "Skipping form fields on page with invalid rotation");
+                continue;
+            }
+        };
         for annotation_index in page.annotations().as_range() {
-            let annotation = page
-                .annotations()
-                .get(annotation_index)
-                .map_err(|error| PdfError::Pdfium(error.to_string()))?;
+            let annotation = match page.annotations().get(annotation_index) {
+                Ok(annotation) => annotation,
+                Err(error) => {
+                    tracing::warn!(page_index, annotation_index, %error, "Skipping unreadable form annotation");
+                    continue;
+                }
+            };
             let Some(field) = annotation.as_form_field() else {
                 continue;
             };
-            let bounds = annotation
-                .bounds()
-                .map_err(|error| PdfError::Pdfium(error.to_string()))?;
+            let bounds = match annotation.bounds() {
+                Ok(bounds) => bounds,
+                Err(error) => {
+                    tracing::warn!(page_index, annotation_index, %error, "Skipping form field with invalid bounds");
+                    continue;
+                }
+            };
             let bounds = pdf_to_visible_rect(
                 PdfRect {
                     left: bounds.left().value,
@@ -100,13 +120,22 @@ pub(crate) fn list_form_fields(document: &PdfDocument<'_>) -> Result<Vec<FormFie
                 crop,
                 rotation,
             );
+            let annotation_index_u32 = match u32::try_from(annotation_index) {
+                Ok(index) => index,
+                Err(_) => {
+                    tracing::warn!(
+                        page_index,
+                        annotation_index,
+                        "Skipping form field with unsupported index"
+                    );
+                    continue;
+                }
+            };
             let field_type = field.field_type();
             let mut metadata = FormField {
                 id: FieldId {
                     page_index,
-                    annotation_index: u32::try_from(annotation_index).map_err(|_| {
-                        PdfError::Pdfium("annotation index exceeds the supported range".to_owned())
-                    })?,
+                    annotation_index: annotation_index_u32,
                 },
                 name: field.name().unwrap_or_else(|| "Form field".to_owned()),
                 kind: FormFieldKind::Unknown,
@@ -121,27 +150,46 @@ pub(crate) fn list_form_fields(document: &PdfDocument<'_>) -> Result<Vec<FormFie
             };
             match field_type {
                 PdfFormFieldType::Text => {
-                    let text = field.as_text_field().ok_or_else(|| {
-                        PdfError::Pdfium("PDFium returned an invalid text field".to_owned())
-                    })?;
+                    let Some(text) = field.as_text_field() else {
+                        tracing::warn!(
+                            page_index,
+                            annotation_index,
+                            "Skipping invalid PDF text field"
+                        );
+                        continue;
+                    };
                     metadata.kind = FormFieldKind::Text;
                     metadata.value = text.value().unwrap_or_default();
                     metadata.multiline = text.is_multiline();
                     metadata.password = text.is_password();
                 }
                 PdfFormFieldType::Checkbox => {
-                    let checkbox = field.as_checkbox_field().ok_or_else(|| {
-                        PdfError::Pdfium("PDFium returned an invalid checkbox field".to_owned())
-                    })?;
+                    let Some(checkbox) = field.as_checkbox_field() else {
+                        tracing::warn!(
+                            page_index,
+                            annotation_index,
+                            "Skipping invalid PDF checkbox field"
+                        );
+                        continue;
+                    };
                     metadata.kind = FormFieldKind::Checkbox;
-                    metadata.checked = checkbox
-                        .is_checked()
-                        .map_err(|error| PdfError::Pdfium(error.to_string()))?;
+                    metadata.checked = match checkbox.is_checked() {
+                        Ok(checked) => checked,
+                        Err(error) => {
+                            tracing::warn!(page_index, annotation_index, %error, "Skipping unreadable PDF checkbox field");
+                            continue;
+                        }
+                    };
                 }
                 PdfFormFieldType::RadioButton => {
-                    let radio = field.as_radio_button_field().ok_or_else(|| {
-                        PdfError::Pdfium("PDFium returned an invalid radio field".to_owned())
-                    })?;
+                    let Some(radio) = field.as_radio_button_field() else {
+                        tracing::warn!(
+                            page_index,
+                            annotation_index,
+                            "Skipping invalid PDF radio field"
+                        );
+                        continue;
+                    };
                     metadata.kind = FormFieldKind::RadioButton;
                     metadata.value = radio.group_value().unwrap_or_default();
                     // pdfium-render falls back to comparing the group value with the
@@ -151,9 +199,14 @@ pub(crate) fn list_form_fields(document: &PdfDocument<'_>) -> Result<Vec<FormFie
                         metadata.value != "Off" && radio.is_checked().unwrap_or(false);
                 }
                 PdfFormFieldType::ComboBox => {
-                    let combo = field.as_combo_box_field().ok_or_else(|| {
-                        PdfError::Pdfium("PDFium returned an invalid combo box".to_owned())
-                    })?;
+                    let Some(combo) = field.as_combo_box_field() else {
+                        tracing::warn!(
+                            page_index,
+                            annotation_index,
+                            "Skipping invalid PDF combo box"
+                        );
+                        continue;
+                    };
                     metadata.kind = FormFieldKind::ComboBox;
                     metadata.value = combo.value().unwrap_or_default();
                     metadata.options = combo
@@ -166,9 +219,14 @@ pub(crate) fn list_form_fields(document: &PdfDocument<'_>) -> Result<Vec<FormFie
                         .collect();
                 }
                 PdfFormFieldType::ListBox => {
-                    let list = field.as_list_box_field().ok_or_else(|| {
-                        PdfError::Pdfium("PDFium returned an invalid list box".to_owned())
-                    })?;
+                    let Some(list) = field.as_list_box_field() else {
+                        tracing::warn!(
+                            page_index,
+                            annotation_index,
+                            "Skipping invalid PDF list box"
+                        );
+                        continue;
+                    };
                     metadata.kind = FormFieldKind::ListBox;
                     metadata.value = list.value().unwrap_or_default();
                     metadata.options = list

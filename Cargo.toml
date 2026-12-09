@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/sanson-core", "crates/sanson-ffi", "crates/sanson-pdf", "crates/sanson-cli", "xtask"]
-default-members = ["crates/sanson-pdf"]
+default-members = ["crates/sanson-core", "crates/sanson-ffi", "crates/sanson-cli", "xtask"]
 resolver = "2"
 
 [workspace.package]

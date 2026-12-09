@@ -190,11 +190,15 @@ pub async fn pdf_to_images_from_document(
     if document.page_count == 0 {
         return Err(PdfError::EmptyPageSelection);
     }
+    let scale = dpi / 72.0;
+    for page in &document.page_sizes {
+        crate::worker::validate_render_size(page.width_pt, page.height_pt, scale)?;
+    }
     let output_directory = output_directory.as_ref();
     fs::create_dir_all(output_directory).map_err(|error| PdfError::Io(error.to_string()))?;
     let mut paths = Vec::with_capacity(document.page_count as usize);
     for index in 0..document.page_count {
-        let bitmap = engine.render_page(document.id, index, dpi / 72.0).await?;
+        let bitmap = engine.render_page(document.id, index, scale).await?;
         let image =
             ImageBuffer::<Rgba<u8>, _>::from_raw(bitmap.width, bitmap.height, bitmap.pixels)
                 .ok_or_else(|| {

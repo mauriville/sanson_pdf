@@ -1,10 +1,9 @@
-# PLAN.md — Sanson PDF (Rust + GPUI, glass design)
+# Historical plan — GPUI-based Sanson PDF
 
-> Instructions for the coding agent. Read this whole file before writing code.
-> Build **one milestone at a time**. Stop after each milestone, make sure it builds
-> and runs on Windows and macOS, and summarize what was done before moving on.
-> Development machine: Windows 11. macOS is tested by the user cloning the repo on their Mac,
-> plus a GitHub Actions `macos-latest` job.
+> This plan describes the retired GPUI app and is retained as project history. The active
+> macOS SwiftUI and Windows WinUI app setup, build, test, and release instructions are in
+> `README.md`. The legacy `crates/sanson-pdf` source is excluded from default builds and
+> active CI/release commands.
 
 ## 0. Environment setup (before M0)
 

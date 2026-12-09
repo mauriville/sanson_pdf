@@ -1,7 +1,7 @@
 # Sanson PDF
 
 A native PDF desk with a shared Rust/PDFium core, a SwiftUI app on macOS, and a WinUI 3 app
-on Windows. The Windows release installer still ships the GPUI app.
+on Windows. Release artifacts package these native apps.
 
 ## Native Windows viewer (WinUI 3, x64)
 
@@ -64,30 +64,6 @@ Open `windows/SansonPDF.slnx` in Visual Studio after generating the core, or bui
 - **View → Page Appearance** previews watermark, page numbering, and crop changes. Apply is
   undoable; Export Copy leaves the document unchanged. **File** offers conversion, password,
   repair, and standalone tools; **Page** offers splitting.
-
-## Windows GPUI editor setup
-
-1. Install Rust with the stable MSVC toolchain:
-
-   ```powershell
-   winget install --id Rustlang.Rustup -e
-   rustup default stable-x86_64-pc-windows-msvc
-   rustup component add clippy rustfmt
-   ```
-
-2. Install Visual Studio's **Desktop development with C++** workload, including the MSVC
-   x64 tools and Windows 11 SDK.
-3. Download the PDFium build expected by `pdfium-render`:
-
-   ```powershell
-   .\scripts\get-pdfium.ps1
-   ```
-
-4. Build and run:
-
-   ```powershell
-   cargo run -p sanson-pdf -- .\test-files\sample.pdf
-   ```
 
 ## macOS setup
 
@@ -162,32 +138,27 @@ make dmg
 ```
 
 The DMG is `target/bundle/Sanson-PDF-<version>-mac-universal.dmg`. It contains the
-native app for Apple Silicon and Intel, bundled PDFium, and an Applications shortcut.
+SwiftUI app for Apple Silicon and Intel, bundled PDFium, and an Applications shortcut. It is
+ad-hoc signed and is not notarized, so downloaded copies will require Gatekeeper approval.
 
-On Windows x64, install PDFium and Inno Setup 6, then build the ZIP and setup installer:
+On Windows, the build steps above create the native WinUI app; run
+`cargo run --locked -p xtask -- windows-install` to install it for the current user.
 
-```powershell
-.\scripts\get-pdfium.ps1
-cargo run -p xtask -- bundle-windows
-```
-
-The ZIP contains `sanson-pdf.exe`, `sanson-cli.exe`, and `pdfium.dll`. The installer registers
-Sanson PDF as an app that can open PDFs and offers to open Windows Default Apps settings so you
-can select it as the default. Windows controls the final default-app choice.
-
-The `release` GitHub Actions workflow builds Windows bundles on `v*` tags or by
-manual dispatch. The Mac DMG is built locally.
+The workflow uploads the native Mac DMG and a Windows x64 ZIP containing the self-contained
+WinUI app plus its per-user `register.ps1` installer. Artifacts are available from the Actions
+run; the workflow does not create a GitHub Release. Neither platform artifact is currently
+code-signed for public distribution.
 
 ## Development checks
 
 ```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo fmt --check -p sanson-core -p sanson-ffi -p sanson-cli -p xtask
+cargo clippy --locked --all-targets -p sanson-core -p sanson-ffi -p sanson-cli -p xtask -- -D warnings
+cargo test --locked -p sanson-core -p sanson-ffi -p sanson-cli -p xtask
 ```
 
-CI runs the checks on Windows and macOS. Please also run the application on both platforms
-for each milestone; the agent's development host is Windows.
+CI checks the Rust core and native Windows app on Windows, and the Rust core and native Mac app
+on macOS. Run the native app on the platform you are changing when possible.
 
 ## Viewer (M1)
 

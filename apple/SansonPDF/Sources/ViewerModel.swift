@@ -198,6 +198,11 @@ final class ViewerModel {
         return !formFailure
     }
 
+    func dismissActionError() {
+        actionError = nil
+        formFailure = false
+    }
+
     func flattenForms() {
         Task {
             guard await settleFormEdits(), canEdit, let session, !fields.isEmpty else { return }

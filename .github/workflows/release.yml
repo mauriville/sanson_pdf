@@ -10,24 +10,59 @@ permissions:
   contents: read
 
 jobs:
+  macos:
+    name: Native macOS universal DMG
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Install PDFium
+        run: bash ./scripts/get-pdfium.sh
+      - name: Build native app and DMG
+        run: cargo run --locked -p xtask -- mac-release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sanson-pdf-macos-universal
+          path: target/bundle/Sanson-PDF-*-mac-universal.dmg
+          if-no-files-found: error
+          retention-days: 30
+
   windows:
-    name: Windows x64 ZIP and installer
+    name: Native WinUI portable bundle
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install Inno Setup 6
-        shell: pwsh
-        run: choco install innosetup --yes --no-progress
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
       - name: Install PDFium
         shell: pwsh
         run: .\scripts\get-pdfium.ps1
-      - name: Build ZIP and installer
-        run: cargo run -p xtask -- bundle-windows
+      - name: Install UniFFI C# generator
+        shell: pwsh
+        run: cargo install uniffi-bindgen-cs --locked --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag 'v0.12.1+v0.32.2'
+      - name: Build native WinUI app
+        run: cargo run --locked -p xtask -- windows-app
+      - name: Create portable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bundle = Join-Path $PWD "target/bundle/Sanson PDF"
+          if (!(Test-Path $bundle)) { throw "WinUI bundle was not created: $bundle" }
+          $version = (Select-String -Path Cargo.toml -Pattern '^\s*version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $archive = Join-Path $PWD "target/bundle/Sanson-PDF-$version-win-x64.zip"
+          if (Test-Path $archive) { Remove-Item -LiteralPath $archive -Force }
+          Compress-Archive -Path (Join-Path $bundle "*") -DestinationPath $archive -CompressionLevel Optimal
       - uses: actions/upload-artifact@v4
         with:
           name: sanson-pdf-windows-x64
-          path: target/bundle/*win-x64*
+          path: target/bundle/Sanson-PDF-*-win-x64.zip
           if-no-files-found: error
           retention-days: 30

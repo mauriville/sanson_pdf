@@ -27,7 +27,6 @@ public sealed partial class MainWindow
     private void InstallState(SessionInfo next)
     {
         var previous = state;
-        state = next;
         if (previous is null)
         {
             InstallDocument(next.Document);
@@ -52,10 +51,16 @@ public sealed partial class MainWindow
             RefreshFormPages(previous, next);
         }
 
+        state = next;
         Title = $"{Path.GetFileName(Source)}{(next.Document.Encrypted ? " (read-only)" : "")}" +
             $"{(next.Document.Dirty ? " •" : "")} — Sanson PDF";
         ChromeTitle.Text = $"{Path.GetFileName(Source)}{(next.Document.Dirty ? " •" : "")}";
         UpdateEditCommands();
+        if (Source is { } source)
+        {
+            preferences.Remember(source, preferences.PositionFor(source) ?? new ReadingPosition(0, 0));
+            app.RefreshRecentMenus();
+        }
     }
 
     private void UpdateEditCommands()

@@ -2,6 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     io::Write as _,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::mpsc,
     thread,
@@ -21,6 +22,9 @@ use crate::{
 };
 
 pub(crate) type SnapshotResult = (DocMeta, Vec<FormField>, Vec<u8>);
+
+const MAX_RENDER_PIXELS: f64 = 16_000_000.0;
+const MAX_RENDER_SIDE: f64 = 12_000.0;
 
 pub(super) enum Command {
     Open {
@@ -162,8 +166,9 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                 password,
                 reply,
             } => {
-                let result =
-                    open_document(pdfium, &mut documents, &mut next_doc_id, path, password);
+                let result = guard_worker(&mut documents, Some(next_doc_id), |documents| {
+                    open_document(pdfium, documents, &mut next_doc_id, path, password)
+                });
                 if let Err(Ok(meta)) = reply.send(result) {
                     documents.remove(&meta.id);
                 }
@@ -175,11 +180,13 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                 ticket,
                 reply,
             } => {
-                let result = if ticket.as_ref().is_some_and(|ticket| !ticket.is_current()) {
-                    Ok(None)
-                } else {
-                    render_page(&documents, doc, page, scale, ticket.as_ref())
-                };
+                let result = guard_worker(&mut documents, Some(doc), |documents| {
+                    if ticket.as_ref().is_some_and(|ticket| !ticket.is_current()) {
+                        Ok(None)
+                    } else {
+                        render_page(documents, doc, page, scale, ticket.as_ref())
+                    }
+                });
                 let _ = reply.send(result);
             }
             Command::Thumbnail {
@@ -189,11 +196,13 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                 ticket,
                 reply,
             } => {
-                let result = if ticket.as_ref().is_some_and(|ticket| !ticket.is_current()) {
-                    Ok(None)
-                } else {
-                    render_thumbnail(&documents, doc, page, max_px, ticket.as_ref())
-                };
+                let result = guard_worker(&mut documents, Some(doc), |documents| {
+                    if ticket.as_ref().is_some_and(|ticket| !ticket.is_current()) {
+                        Ok(None)
+                    } else {
+                        render_thumbnail(documents, doc, page, max_px, ticket.as_ref())
+                    }
+                });
                 let _ = reply.send(result);
             }
             Command::Close { doc, reply } => {
@@ -201,7 +210,9 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                 let _ = reply.send(());
             }
             Command::DeletePages { doc, pages, reply } => {
-                let result = delete_pages(&mut documents, doc, pages);
+                let result = guard_worker(&mut documents, Some(doc), |documents| {
+                    delete_pages(documents, doc, pages)
+                });
                 let _ = reply.send(result);
             }
             Command::RotatePages {
@@ -210,7 +221,9 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                 degrees,
                 reply,
             } => {
-                let result = rotate_pages(&mut documents, doc, pages, degrees);
+                let result = guard_worker(&mut documents, Some(doc), |documents| {
+                    rotate_pages(documents, doc, pages, degrees)
+                });
                 let _ = reply.send(result);
             }
             Command::ReorderPages {
@@ -218,7 +231,9 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                 new_order,
                 reply,
             } => {
-                let result = reorder_pages(pdfium, &mut documents, doc, new_order);
+                let result = guard_worker(&mut documents, Some(doc), |documents| {
+                    reorder_pages(pdfium, documents, doc, new_order)
+                });
                 let _ = reply.send(result);
             }
             Command::ExtractPages {
@@ -227,7 +242,9 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                 out,
                 reply,
             } => {
-                let result = extract_pages(pdfium, &documents, doc, pages, out);
+                let result = guard_worker(&mut documents, Some(doc), |documents| {
+                    extract_pages(pdfium, documents, doc, pages, out)
+                });
                 let _ = reply.send(result);
             }
             Command::MergeFrom {
@@ -236,20 +253,26 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                 insert_at,
                 reply,
             } => {
-                let result = merge_from(pdfium, &mut documents, doc, other, insert_at);
+                let result = guard_worker(&mut documents, Some(doc), |documents| {
+                    merge_from(pdfium, documents, doc, other, insert_at)
+                });
                 let _ = reply.send(result);
             }
             Command::Save { doc, path, reply } => {
-                let result = save_document(&documents, doc, &path);
+                let result = guard_worker(&mut documents, Some(doc), |documents| {
+                    save_document(documents, doc, &path)
+                });
                 let _ = reply.send(result);
             }
             Command::EditWithSnapshot { doc, edit, reply } => {
-                let result = edit_with_snapshot(pdfium, &mut documents, doc, edit);
+                let result = guard_worker(&mut documents, Some(doc), |documents| {
+                    edit_with_snapshot(pdfium, documents, doc, edit)
+                });
                 let _ = reply.send(result);
             }
             Command::RestoreSnapshot { doc, bytes, reply } => {
-                let result = (|| {
-                    let previous = snapshot(&documents, doc)?;
+                let result = guard_worker(&mut documents, Some(doc), |documents| {
+                    let previous = snapshot(documents, doc)?;
                     let restored = pdfium
                         .load_pdf_from_byte_vec(bytes, None)
                         .map_err(map_open_error)?;
@@ -257,14 +280,16 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                     let fields = forms::list_form_fields(&restored)?;
                     documents.insert(doc, restored);
                     Ok((meta, fields, previous))
-                })();
+                });
                 let _ = reply.send(result);
             }
             Command::FormFields { doc, reply } => {
-                let result = documents
-                    .get(&doc)
-                    .ok_or(PdfError::UnknownDocument(doc))
-                    .and_then(forms::list_form_fields);
+                let result = guard_worker(&mut documents, Some(doc), |documents| {
+                    documents
+                        .get(&doc)
+                        .ok_or(PdfError::UnknownDocument(doc))
+                        .and_then(forms::list_form_fields)
+                });
                 let _ = reply.send(result);
             }
             Command::SetFieldValue {
@@ -273,18 +298,24 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                 value,
                 reply,
             } => {
-                let result = set_form_value(pdfium, &mut documents, doc, field, value);
+                let result = guard_worker(&mut documents, Some(doc), |documents| {
+                    set_form_value(pdfium, documents, doc, field, value)
+                });
                 let _ = reply.send(result);
             }
             Command::FlattenForms { doc, reply } => {
-                let result = flatten_forms(&mut documents, doc);
+                let result = guard_worker(&mut documents, Some(doc), |documents| {
+                    flatten_forms(documents, doc)
+                });
                 let _ = reply.send(result);
             }
             Command::ExtractText { doc, reply } => {
-                let result = documents
-                    .get(&doc)
-                    .ok_or(PdfError::UnknownDocument(doc))
-                    .and_then(extract_text_lines);
+                let result = guard_worker(&mut documents, Some(doc), |documents| {
+                    documents
+                        .get(&doc)
+                        .ok_or(PdfError::UnknownDocument(doc))
+                        .and_then(extract_text_lines)
+                });
                 let _ = reply.send(result);
             }
             Command::PlaceImage {
@@ -294,15 +325,37 @@ fn run_worker<'a>(rx: Receiver<Command>, pdfium: &'a Pdfium) {
                 rect,
                 reply,
             } => {
-                let result = documents
-                    .get_mut(&doc)
-                    .ok_or(PdfError::UnknownDocument(doc))
-                    .and_then(|document| {
-                        signature::place_image(document, page, &image, rect)
-                            .and_then(|()| document_meta(doc, document, true))
-                    });
+                let result = guard_worker(&mut documents, Some(doc), |documents| {
+                    documents
+                        .get_mut(&doc)
+                        .ok_or(PdfError::UnknownDocument(doc))
+                        .and_then(|document| {
+                            signature::place_image(document, page, &image, rect)
+                                .and_then(|()| document_meta(doc, document, true))
+                        })
+                });
                 let _ = reply.send(result);
             }
+        }
+    }
+}
+
+fn guard_worker<'a, T>(
+    documents: &mut HashMap<DocId, PdfDocument<'a>>,
+    affected_document: Option<DocId>,
+    operation: impl FnOnce(&mut HashMap<DocId, PdfDocument<'a>>) -> Result<T, PdfError>,
+) -> Result<T, PdfError> {
+    match catch_unwind(AssertUnwindSafe(|| operation(documents))) {
+        Ok(result) => result,
+        Err(_) => {
+            if let Some(doc) = affected_document {
+                documents.remove(&doc);
+            }
+            tracing::error!(
+                ?affected_document,
+                "PDF worker operation panicked; affected document was closed"
+            );
+            Err(PdfError::WorkerPanicked)
         }
     }
 }
@@ -889,6 +942,7 @@ fn render_page(
             page: page_index,
             page_count,
         })?;
+    validate_render_size(page.width().value, page.height().value, scale)?;
 
     let bitmap = page
         .render_with_config(
@@ -935,6 +989,7 @@ fn render_thumbnail(
         return Err(PdfError::Pdfium("page has invalid dimensions".to_owned()));
     }
     let scale = max_px as f32 / width.max(height);
+    validate_render_size(width, height, scale)?;
     let bitmap = page
         .render_with_config(
             &PdfRenderConfig::new()
@@ -947,6 +1002,31 @@ fn render_thumbnail(
         return Ok(None);
     }
     Ok(Some(bitmap_to_image(bitmap)?))
+}
+
+pub(crate) fn validate_render_size(
+    width_pt: f32,
+    height_pt: f32,
+    scale: f32,
+) -> Result<(), PdfError> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(PdfError::InvalidScale);
+    }
+    if !width_pt.is_finite() || !height_pt.is_finite() || width_pt <= 0.0 || height_pt <= 0.0 {
+        return Err(PdfError::Pdfium("page has invalid dimensions".to_owned()));
+    }
+
+    // PDFium rounds the scaled page dimensions to integer pixels. Use ceil here
+    // so the allocation limit remains safe regardless of its rounding policy.
+    let width_px = (f64::from(width_pt) * f64::from(scale)).ceil().max(1.0);
+    let height_px = (f64::from(height_pt) * f64::from(scale)).ceil().max(1.0);
+    if width_px > MAX_RENDER_SIDE
+        || height_px > MAX_RENDER_SIDE
+        || width_px * height_px > MAX_RENDER_PIXELS
+    {
+        return Err(PdfError::RenderTooLarge);
+    }
+    Ok(())
 }
 
 fn bitmap_to_image(bitmap: pdfium_render::prelude::PdfBitmap) -> Result<Bitmap, PdfError> {
@@ -969,5 +1049,32 @@ fn map_open_error(error: PdfiumError) -> PdfError {
             PdfError::PasswordRequired
         }
         error => PdfError::Pdfium(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_operation_panics_become_document_errors_without_poisoning_future_calls() {
+        let mut documents = HashMap::new();
+        let panicked = guard_worker(&mut documents, None, |_| -> Result<(), PdfError> {
+            panic!("injected worker panic");
+        });
+        assert!(matches!(panicked, Err(PdfError::WorkerPanicked)));
+
+        let recovered = guard_worker(&mut documents, None, |_| Ok(()));
+        assert!(recovered.is_ok());
+    }
+
+    #[test]
+    fn render_limit_allows_standard_print_resolution_and_rejects_extreme_sizes() {
+        validate_render_size(612.0, 792.0, 300.0 / 72.0)
+            .expect("a standard letter page at 300 DPI should render");
+        assert!(matches!(
+            validate_render_size(612.0, 792.0, 1200.0 / 72.0),
+            Err(PdfError::RenderTooLarge)
+        ));
     }
 }

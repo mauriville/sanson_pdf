@@ -1,11 +1,14 @@
+use std::error::Error;
+use std::io;
+
+#[cfg(target_os = "macos")]
 use std::{
-    env,
-    error::Error,
-    fs, io,
+    fs,
     path::{Path, PathBuf},
     process::Command,
 };
 
+#[cfg(target_os = "macos")]
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub fn mac() -> Result<(), Box<dyn Error>> {
@@ -20,73 +23,7 @@ pub fn mac() -> Result<(), Box<dyn Error>> {
     }
 }
 
-pub fn windows() -> Result<(), Box<dyn Error>> {
-    if env::consts::OS != "windows" {
-        return Err(io::Error::other("bundle-windows must run on Windows").into());
-    }
-
-    let root = workspace_root()?;
-    let pdfium = root.join("vendor/pdfium/win-x64/bin/pdfium.dll");
-    if !pdfium.is_file() {
-        return Err(io::Error::other("PDFium is missing; run scripts/get-pdfium.ps1 first").into());
-    }
-
-    run(
-        &root,
-        Command::new("cargo").args([
-            "build",
-            "--release",
-            "--target",
-            "x86_64-pc-windows-msvc",
-            "-p",
-            "sanson-pdf",
-            "-p",
-            "sanson-cli",
-        ]),
-    )?;
-
-    let bundle_dir = root.join("target/bundle");
-    let stage_dir = bundle_dir.join("win-x64");
-    recreate_dir(&stage_dir)?;
-    let release_dir = root.join("target/x86_64-pc-windows-msvc/release");
-    for name in ["sanson-pdf.exe", "sanson-cli.exe"] {
-        copy_required(&release_dir.join(name), &stage_dir.join(name))?;
-    }
-    copy_required(&pdfium, &stage_dir.join("pdfium.dll"))?;
-
-    let archive = bundle_dir.join(format!("Sanson-PDF-{VERSION}-win-x64.zip"));
-    remove_if_exists(&archive)?;
-    let path_pattern = format!("{}\\*", stage_dir.display());
-    let script = format!(
-        "$ErrorActionPreference = 'Stop'; Compress-Archive -Path {} -DestinationPath {} -Force",
-        powershell_quote(&path_pattern),
-        powershell_quote(&archive.to_string_lossy()),
-    );
-    run(
-        &root,
-        Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command"])
-            .arg(script),
-    )?;
-
-    let iscc = find_inno_compiler();
-    run(
-        &root,
-        Command::new(iscc)
-            .arg(format!("/DMyAppVersion={VERSION}"))
-            .arg(root.join("packaging/windows/sanson-pdf.iss")),
-    )?;
-
-    println!("Created {}", archive.display());
-    println!(
-        "Created {}",
-        bundle_dir
-            .join(format!("Sanson-PDF-{VERSION}-win-x64-setup.exe"))
-            .display()
-    );
-    Ok(())
-}
-
+#[cfg(target_os = "macos")]
 fn workspace_root() -> Result<PathBuf, Box<dyn Error>> {
     Ok(Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -94,6 +31,7 @@ fn workspace_root() -> Result<PathBuf, Box<dyn Error>> {
         .to_path_buf())
 }
 
+#[cfg(target_os = "macos")]
 fn run(root: &Path, command: &mut Command) -> Result<(), Box<dyn Error>> {
     command.current_dir(root);
     let description = format!("{command:?}");
@@ -104,24 +42,14 @@ fn run(root: &Path, command: &mut Command) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn copy_required(source: &Path, destination: &Path) -> Result<(), Box<dyn Error>> {
-    if !source.is_file() {
-        return Err(io::Error::other(format!(
-            "required bundle file is missing: {}",
-            source.display()
-        ))
-        .into());
-    }
-    fs::copy(source, destination)?;
-    Ok(())
-}
-
+#[cfg(target_os = "macos")]
 fn recreate_dir(path: &Path) -> Result<(), Box<dyn Error>> {
     remove_if_exists(path)?;
     fs::create_dir_all(path)?;
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 fn remove_if_exists(path: &Path) -> Result<(), Box<dyn Error>> {
     if path.is_dir() {
         fs::remove_dir_all(path)?;
@@ -129,24 +57,6 @@ fn remove_if_exists(path: &Path) -> Result<(), Box<dyn Error>> {
         fs::remove_file(path)?;
     }
     Ok(())
-}
-
-fn find_inno_compiler() -> PathBuf {
-    if let Some(path) = env::var_os("ISCC") {
-        return PathBuf::from(path);
-    }
-
-    [
-        PathBuf::from(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"),
-        PathBuf::from(r"C:\Program Files\Inno Setup 6\ISCC.exe"),
-    ]
-    .into_iter()
-    .find(|path| path.is_file())
-    .unwrap_or_else(|| PathBuf::from("ISCC.exe"))
-}
-
-fn powershell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
 }
 
 #[cfg(target_os = "macos")]

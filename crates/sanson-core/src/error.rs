@@ -12,6 +12,8 @@ pub enum PdfError {
     WorkerStart(String),
     #[error("PDFium worker has stopped")]
     WorkerStopped,
+    #[error("a PDF operation panicked; the affected document was closed and should be reopened")]
+    WorkerPanicked,
     #[error("document {0} is not open")]
     UnknownDocument(u64),
     #[error("page index {page} is outside the document ({page_count} pages)")]
@@ -20,6 +22,8 @@ pub enum PdfError {
     InvalidScale,
     #[error("thumbnail size must be greater than zero")]
     InvalidThumbnailSize,
+    #[error("render exceeds the safe pixel or side-length limit")]
+    RenderTooLarge,
     #[error("the render request was cancelled")]
     RenderCancelled,
     #[error("page selection is empty")]
