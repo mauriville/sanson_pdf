@@ -71,7 +71,10 @@ The Mac app supports thumbnails, zoom, page editing, and form filling with undo 
 Use the thumbnail sidebar to select, reorder, rotate, delete, or extract pages,
 or use the Page menu to insert another PDF. Encrypted documents open read-only.
 Click a form field to fill it in, or use the Form menu to flatten the form.
-Use the GPUI app for signatures and PDF tools during the migration.
+Use **Form → Signatures…** to draw or import a signature and save it to your
+local library. Drag the preview or its bottom-right handle, then press Return
+to place it or Escape to cancel. Placement is undoable.
+Use the GPUI app for PDF tools during the migration.
 
 ## App icons
 

@@ -276,6 +276,26 @@ pub struct DocumentSession {
 
 #[uniffi::export]
 impl DocumentSession {
+    pub fn place_signature(
+        &self,
+        page: u32,
+        png: Vec<u8>,
+        bounds: FieldBounds,
+    ) -> Result<SessionInfo, SansonError> {
+        Ok(self
+            .session
+            .place_signature(
+                page,
+                png,
+                sanson_core::geometry::UiRect {
+                    left: bounds.left,
+                    top: bounds.top,
+                    right: bounds.right,
+                    bottom: bounds.bottom,
+                },
+            )?
+            .into())
+    }
     pub fn set_field(&self, field: FieldId, value: FieldValue) -> Result<SessionInfo, SansonError> {
         let field = sanson_core::FieldId {
             page_index: field.page_index,
@@ -333,6 +353,11 @@ impl DocumentSession {
     pub fn mark_saved(&self, content: u64, path: String) {
         self.session.mark_saved(content, PathBuf::from(path));
     }
+}
+
+#[uniffi::export]
+pub fn clean_signature(image: Vec<u8>) -> Result<Vec<u8>, SansonError> {
+    Ok(sanson_core::remove_white_background(&image, 224)?)
 }
 
 #[derive(uniffi::Record)]

@@ -33,6 +33,7 @@ pub(crate) enum Edit {
     Pages(PageEdit),
     Field(FieldId, FieldValue),
     Flatten,
+    Signature(u32, Vec<u8>, crate::geometry::UiRect),
 }
 
 pub struct SessionInfo {
@@ -170,6 +171,15 @@ impl DocumentSession {
         self.edit(Edit::Flatten, "Flatten Form", None)
     }
 
+    pub fn place_signature(
+        &self,
+        page: u32,
+        png: Vec<u8>,
+        bounds: crate::geometry::UiRect,
+    ) -> Result<SessionInfo, PdfError> {
+        self.edit(Edit::Signature(page, png, bounds), "Place Signature", None)
+    }
+
     fn edit(
         &self,
         edit: Edit,
@@ -178,7 +188,7 @@ impl DocumentSession {
     ) -> Result<SessionInfo, PdfError> {
         let mut state = self.state();
         state.ensure_editable()?;
-        let edits_pages = matches!(edit, Edit::Pages(_));
+        let edits_pages = matches!(edit, Edit::Pages(_) | Edit::Signature(..));
         let (meta, fields, bytes) = block_on(self.engine.edit_with_snapshot(self.id, edit))?;
         let coalesce = field.is_some() && field == state.last_field;
         let content = state.content;

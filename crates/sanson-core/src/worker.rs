@@ -704,6 +704,11 @@ fn edit_with_snapshot<'a>(
         }
         Edit::Field(field, value) => set_form_value(pdfium, documents, doc, field, value),
         Edit::Flatten => flatten_forms(documents, doc),
+        Edit::Signature(page, png, bounds) => {
+            let document = documents.get_mut(&doc).expect("staged document");
+            signature::place_image(document, page, &png, bounds)
+                .and_then(|()| document_meta(doc, document, true))
+        }
     }
     .and_then(|meta| {
         let fields = forms::list_form_fields(&documents[&doc])?;

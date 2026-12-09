@@ -5,6 +5,38 @@ import XCTest
 
 final class ViewerTests: XCTestCase {
     @MainActor
+    func testSignaturePlacementChangesRenderedPageAndCanBeUndone() async throws {
+        let model = ViewerModel(source: fixture(named: "sample.pdf"))
+        model.open()
+        defer { model.close() }
+        try await waitForOpen(model)
+        let beforeImage = try await model.render(0, options: .page(scale: 1))
+        let before = try XCTUnwrap(beforeImage?.dataProvider?.data) as Data
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 30, height: 10, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(NSColor.black.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: 30, height: 10))
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let signature = SavedSignature(id: URL(fileURLWithPath: "/signature.png"),
+                                       png: png, image: try XCTUnwrap(NSImage(data: png)))
+        model.beginSignature(signature)
+        XCTAssertNotNil(model.signaturePlacement)
+        await model.placeSignature()
+        await model.editTask?.value
+        XCTAssertNil(model.actionError)
+        XCTAssertEqual(model.state?.undoLabel, "Place Signature")
+        let afterImage = try await model.render(0, options: .page(scale: 1))
+        XCTAssertNotEqual(try XCTUnwrap(afterImage?.dataProvider?.data) as Data, before)
+        model.historyChange(redo: false)
+        await model.editTask?.value
+        let undoneImage = try await model.render(0, options: .page(scale: 1))
+        XCTAssertEqual(try XCTUnwrap(undoneImage?.dataProvider?.data) as Data, before)
+    }
+
+    @MainActor
     func testLaunchWithoutDocumentAndDockReopenShowPDFPicker() throws {
         let app = NSApplication.shared
         let delegate = try XCTUnwrap(app.delegate as? AppDelegate)

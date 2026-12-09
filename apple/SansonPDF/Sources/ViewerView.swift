@@ -18,11 +18,16 @@ struct ViewerView: View {
                         .navigationSplitViewColumnWidth(min: 128, ideal: 164, max: 230)
                 } detail: {
                     PageCanvas(model: model, document: document, fields: model.fields,
-                               highlightFields: model.highlightFields)
+                               highlightFields: model.highlightFields, signaturePlacement: model.signaturePlacement)
                         .id("\(document.id):\(model.pageRevision)")
                         .overlay(alignment: .bottom) {
-                            controls(count: Int(document.pageCount))
-                                .padding(.bottom, 18)
+                            if model.signaturePlacement != nil {
+                                signatureControls
+                                    .padding(.bottom, 18)
+                            } else {
+                                controls(count: Int(document.pageCount))
+                                    .padding(.bottom, 18)
+                            }
                         }
                 }
                 .navigationSplitViewStyle(.balanced)
@@ -33,6 +38,11 @@ struct ViewerView: View {
         .toolbar {
             if let document = model.info {
                 ToolbarItemGroup(placement: .automatic) {
+                    Button { model.showSignatures = true } label: {
+                        Label("Signatures", systemImage: "signature")
+                    }
+                    .help("Signatures")
+                    .disabled(!model.canEdit)
                     Button {
                         model.apply(.rotate(pages: model.selectedPages, degrees: -90))
                     } label: {
@@ -66,6 +76,9 @@ struct ViewerView: View {
                 Button(action: openDocument) { Label("Open PDF", systemImage: "folder") }
                     .help("Open PDF")
             }
+        }
+        .sheet(isPresented: $model.showSignatures) {
+            SignatureLibrary(onChoose: model.beginSignature)
         }
         .alert("Couldn’t complete PDF action", isPresented: Binding(
             get: { model.actionError != nil },
@@ -102,6 +115,23 @@ struct ViewerView: View {
             .frame(width: 280)
             .onAppear { pageNumber = String(model.currentPage + 1) }
         }
+    }
+
+    private var signatureControls: some View {
+        let buttons = HStack(spacing: 12) {
+            Text("Drag to move or resize").foregroundStyle(.secondary)
+            Button("Cancel") { model.signaturePlacement = nil }.keyboardShortcut(.cancelAction)
+            Button("Place Signature") { Task { await model.placeSignature() } }.keyboardShortcut(.defaultAction)
+        }
+        .padding(8)
+        .padding(.horizontal, 8)
+        if #available(macOS 26, *), !reduceTransparency {
+            return AnyView(buttons.glassEffect(.regular.interactive(), in: .capsule))
+        }
+        return AnyView(buttons.background {
+            if reduceTransparency { Capsule().fill(Color(nsColor: .windowBackgroundColor)) }
+            else { Capsule().fill(.regularMaterial) }
+        })
     }
 
     private var validPage: Int? {

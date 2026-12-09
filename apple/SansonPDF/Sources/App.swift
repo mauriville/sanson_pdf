@@ -60,6 +60,7 @@ enum SansonApp {
 
         let form = addMenu("Form", to: bar)
         form.addItem(withTitle: "Flatten Form…", action: #selector(ViewerWindow.flattenForm(_:)), keyEquivalent: "")
+        form.addItem(withTitle: "Signatures…", action: #selector(ViewerWindow.showSignatures(_:)), keyEquivalent: "")
 
         let window = addMenu("Window", to: bar)
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
@@ -161,6 +162,7 @@ final class ViewerWindow: NSWindow {
     @objc func fitPage(_ sender: Any?) { model.command = .fitPage }
     @objc func goToPage(_ sender: Any?) { model.showPagePicker = model.info != nil }
     @objc func toggleFieldHighlights(_ sender: Any?) { model.highlightFields.toggle() }
+    @objc func showSignatures(_ sender: Any?) { if model.canEdit { model.showSignatures = true } }
     @objc func flattenForm(_ sender: Any?) {
         guard model.canFill, !model.fields.isEmpty else { return }
         model.canvas?.finishFormEditing()
@@ -229,6 +231,7 @@ final class ViewerWindow: NSWindow {
             item.state = model.highlightFields ? .on : .off
             return model.fields.contains(where: \.canFill)
         case #selector(flattenForm(_:)): return model.canFill && !model.fields.isEmpty
+        case #selector(showSignatures(_:)): return model.canEdit
         case #selector(revertPDF(_:)): return model.canEdit && model.info?.dirty == true
         default: return super.validateMenuItem(item)
         }

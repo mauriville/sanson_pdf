@@ -25,6 +25,8 @@ final class ViewerModel {
     var currentPage = 0
     var zoom: Float = 1
     var showPagePicker = false
+    var showSignatures = false
+    var signaturePlacement: SignaturePlacement?
     var selection: Set<Int> = []
     var actionError: String?
     private(set) var busy = false
@@ -164,6 +166,40 @@ final class ViewerModel {
         }
     }
 
+    func beginSignature(_ signature: SavedSignature) {
+        guard canEdit, let info, info.pageSizes.indices.contains(currentPage),
+              signature.image.size.width > 0, signature.image.size.height > 0 else { return }
+        let page = currentPage
+        let size = info.pageSizes[page]
+        let width = CGFloat(size.widthPt)
+        let height = CGFloat(size.heightPt)
+        guard width > 0, height > 0 else { return }
+        let aspect = signature.image.size.width / signature.image.size.height
+        let stampWidth = min(width * 0.55, height * 0.25 * aspect, 180)
+        let stampHeight = stampWidth / aspect
+        let center = canvas?.visiblePageCenter(page) ?? CGPoint(x: width / 2, y: height / 2)
+        signaturePlacement = SignaturePlacement(signature: signature, page: page, rect: CGRect(
+            x: min(width - stampWidth, max(0, center.x - stampWidth / 2)),
+            y: min(height - stampHeight, max(0, center.y - stampHeight / 2)),
+            width: stampWidth, height: stampHeight
+        ))
+    }
+
+    func placeSignature() async {
+        guard let placement = signaturePlacement else { return }
+        guard await settleFormEdits(), canEdit, let session,
+              signaturePlacement?.signature.id == placement.signature.id else { return }
+        let rect = placement.rect
+        let png = placement.signature.png
+        let page = UInt32(placement.page)
+        signaturePlacement = nil
+        run {
+            try session.placeSignature(page: page, png: png,
+                bounds: FieldBounds(left: Float(rect.minX), top: Float(rect.minY),
+                                    right: Float(rect.maxX), bottom: Float(rect.maxY)))
+        }
+    }
+
     func fieldVersion(for page: Int) -> UInt64 { fieldVersions[UInt32(page), default: 0] }
 
     private func extract(_ pages: [UInt32], to url: URL) {
@@ -273,6 +309,7 @@ final class ViewerModel {
         let replacesLayout = info.document.id != self.info?.id || info.pageRevision != pageRevision
         var dirtyPages = Set<Int>()
         if replacesLayout {
+            signaturePlacement = nil
             canvas?.cancelRenders()
             thumbnails.removeAllObjects()
             fieldVersions.removeAll()

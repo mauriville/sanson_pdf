@@ -59,6 +59,13 @@ pub(crate) fn place_image(
         return Err(PdfError::InvalidImageRect);
     }
 
+    // Counter-rotate the pixels so the stamp appears upright in the viewer.
+    let image = match rotation.rem_euclid(360) {
+        90 => image.rotate270(),
+        180 => image.rotate180(),
+        270 => image.rotate90(),
+        _ => image,
+    };
     let width = PdfPoints::new(pdf_rect.right - pdf_rect.left);
     let height = PdfPoints::new(pdf_rect.top - pdf_rect.bottom);
     page.objects_mut()

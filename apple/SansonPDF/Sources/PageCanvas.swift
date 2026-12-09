@@ -7,6 +7,7 @@ struct PageCanvas: NSViewRepresentable {
     let document: DocumentInfo
     let fields: [FormField]
     let highlightFields: Bool
+    let signaturePlacement: SignaturePlacement?
 
     func makeNSView(context: Context) -> PageScrollView {
         PageScrollView(model: model, document: document)
@@ -14,6 +15,7 @@ struct PageCanvas: NSViewRepresentable {
 
     func updateNSView(_ view: PageScrollView, context: Context) {
         view.updateForms(fields, highlight: highlightFields)
+        view.updateSignature(signaturePlacement)
     }
 
     static func dismantleNSView(_ view: PageScrollView, coordinator: ()) {
@@ -79,6 +81,7 @@ final class PageScrollView: NSScrollView {
     private var currentPage = 0
     private var pageFields: [UInt32: [FormField]] = [:]
     private var highlights = true
+    private var signatureView: SignatureStampView?
 
     init(model: ViewerModel, document: DocumentInfo) {
         self.model = model
@@ -293,6 +296,34 @@ final class PageScrollView: NSScrollView {
                       y: CGFloat(page.top), width: CGFloat(page.width), height: CGFloat(page.height))
     }
 
+    func visiblePageCenter(_ page: Int) -> CGPoint? {
+        guard frames.indices.contains(page) else { return nil }
+        let frame = rect(for: page)
+        let visible = frame.intersection(contentView.bounds)
+        guard !visible.isNull, !visible.isEmpty else { return nil }
+        return CGPoint(x: (visible.midX - frame.minX) / CGFloat(zoom),
+                       y: (visible.midY - frame.minY) / CGFloat(zoom))
+    }
+
+    func updateSignature(_ placement: SignaturePlacement?) {
+        guard let placement, let model, frames.indices.contains(placement.page) else {
+            signatureView?.removeFromSuperview()
+            signatureView = nil
+            return
+        }
+        let page = rect(for: placement.page)
+        let scale = CGFloat(zoom)
+        let stamp = signatureView ?? SignatureStampView(model: model)
+        signatureView = stamp
+        stamp.image.image = placement.signature.image
+        stamp.pageScale = scale
+        stamp.pageSize = CGSize(width: page.width / scale, height: page.height / scale)
+        stamp.frame = CGRect(x: page.minX + placement.rect.minX * scale,
+                             y: page.minY + placement.rect.minY * scale,
+                             width: placement.rect.width * scale, height: placement.rect.height * scale)
+        if stamp.superview == nil { desk.addSubview(stamp, positioned: .above, relativeTo: nil) }
+    }
+
     private func refresh() {
         guard !updating, !frames.isEmpty, contentSize.height > 1 else { return }
         updating = true
@@ -324,7 +355,7 @@ final class PageScrollView: NSScrollView {
                 tile.setAccessibilityElement(true)
                 tile.setAccessibilityRole(.image)
                 tile.setAccessibilityLabel("Page \(page + 1)")
-                desk.addSubview(tile)
+                desk.addSubview(tile, positioned: .below, relativeTo: signatureView)
             }
             tile.frame = rect(for: page)
             updateForm(on: tile, page: page)
@@ -332,6 +363,7 @@ final class PageScrollView: NSScrollView {
         // Queue the visible pages before opportunistic renders above and below.
         for page in start..<end { enqueue(page) }
         for page in wanted where !(start..<end).contains(page) { enqueue(page) }
+        updateSignature(model?.signaturePlacement)
     }
 
     private func enqueue(_ page: Int) {

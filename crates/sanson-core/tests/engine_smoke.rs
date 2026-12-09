@@ -582,6 +582,60 @@ fn flattening_forms_removes_widgets_and_preserves_visible_content() {
 }
 
 #[test]
+fn signature_session_undo_redo_preserves_upright_ink_on_rotated_page() {
+    let _guard = lock_pdfium();
+    let engine = test_engine();
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("original.pdf");
+    let output = dir.path().join("signed.pdf");
+    write_test_pdf(&input, &[(612, 792)]);
+    let session = block_on(DocumentSession::open(engine.clone(), input, None)).unwrap();
+    let rotated = session
+        .apply(PageEdit::Rotate {
+            pages: vec![0],
+            degrees: 90,
+        })
+        .unwrap();
+    let id = rotated.document.id;
+    let before = block_on(engine.render_page(id, 0, 1.0)).unwrap();
+    let mut image = RgbaImage::new(40, 20);
+    for y in 0..10 {
+        for x in 0..20 {
+            image.put_pixel(x, y, Rgba([10, 10, 10, 255]));
+        }
+    }
+    let png = encode_image(DynamicImage::ImageRgba8(image), ImageFormat::Png);
+    let placed = session
+        .place_signature(
+            0,
+            png,
+            UiRect {
+                left: 300.0,
+                top: 300.0,
+                right: 380.0,
+                bottom: 340.0,
+            },
+        )
+        .unwrap();
+    assert_eq!(placed.undo_label, Some("Place Signature"));
+    let signed = block_on(engine.render_page(id, 0, 1.0)).unwrap();
+    let pixel =
+        |bitmap: &sanson_core::Bitmap, x, y| bitmap.pixels[((y * bitmap.width + x) * 4) as usize];
+    assert!(pixel(&signed, 312, 312) < 40);
+    assert_eq!(pixel(&signed, 368, 328), pixel(&before, 368, 328));
+    session.undo().unwrap();
+    assert_eq!(
+        block_on(engine.render_page(id, 0, 1.0)).unwrap().pixels,
+        before.pixels
+    );
+    session.redo().unwrap();
+    session.save(output.clone()).unwrap();
+    let reopened = block_on(DocumentSession::open(engine.clone(), output, None)).unwrap();
+    let rendered = block_on(engine.render_page(reopened.info().document.id, 0, 1.0)).unwrap();
+    assert_eq!(rendered.pixels, signed.pixels);
+}
+
+#[test]
 fn signature_images_are_embedded_saved_and_rendered_in_visible_coordinates() {
     let _pdfium_guard = lock_pdfium();
     let directory = tempfile::tempdir().expect("temporary test directory should be created");
