@@ -11,6 +11,8 @@ crate-type = ["lib", "staticlib", "cdylib"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+futures = "0.3.34"
+tempfile = "3.27.0"
 sanson-core = { path = "../sanson-core" }
 thiserror = "2.0.21"
 uniffi = "=0.32.2"

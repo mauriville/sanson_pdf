@@ -13,9 +13,9 @@ pub use images::{
 };
 pub use layout::{
     CropMargins, PageNumberOptions, PageNumberPosition, WatermarkOptions, add_page_numbers,
-    add_text_watermark, crop_pdf,
+    add_page_numbers_from, add_text_watermark, crop_pdf,
 };
 pub use repair::{RepairMethod, RepairReport, repair_pdf};
 pub use security::{ProtectOptions, ProtectPermissions, protect_pdf, unlock_pdf};
-pub use split::{SplitMode, split_pdf};
+pub use split::{SplitMode, split_pdf, split_pdf_ranges};
 pub use text::{TextFormat, extract_text, extract_text_from_document};

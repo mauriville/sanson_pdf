@@ -22,8 +22,50 @@ pub fn split_pdf(
     output_directory: impl AsRef<Path>,
     mode: SplitMode,
 ) -> Result<Vec<PathBuf>, PdfError> {
-    let input = input.as_ref();
-    let output_directory = output_directory.as_ref();
+    split_with(input.as_ref(), output_directory.as_ref(), |page_count| {
+        let pages_per_file = match mode {
+            SplitMode::EveryPage => 1,
+            SplitMode::PagesPerFile(0) => {
+                return Err(PdfError::Tool(
+                    "pages per split file must be greater than zero".to_owned(),
+                ));
+            }
+            SplitMode::PagesPerFile(pages) => pages,
+        };
+        Ok((1..=page_count)
+            .step_by(pages_per_file)
+            .map(|first| {
+                let last = first
+                    .saturating_add(u32::try_from(pages_per_file - 1).unwrap_or(u32::MAX))
+                    .min(page_count);
+                (first..=last).collect()
+            })
+            .collect())
+    })
+}
+
+/// Creates one PDF per semicolon-separated page group, in source page order.
+pub fn split_pdf_ranges(
+    input: &Path,
+    output_directory: &Path,
+    ranges: &str,
+) -> Result<Vec<PathBuf>, PdfError> {
+    split_with(input, output_directory, |count| {
+        ranges
+            .split(';')
+            .map(|range| {
+                crate::parse_page_range(range, count)
+                    .map(|pages| pages.into_iter().map(|page| page + 1).collect())
+            })
+            .collect()
+    })
+}
+
+fn split_with(
+    input: &Path,
+    output_directory: &Path,
+    groups: impl FnOnce(u32) -> Result<Vec<Vec<u32>>, PdfError>,
+) -> Result<Vec<PathBuf>, PdfError> {
     let bytes = fs::read(input).map_err(|error| PdfError::Io(error.to_string()))?;
     let document =
         lopdf::Document::load_mem(&bytes).map_err(|error| PdfError::Tool(error.to_string()))?;
@@ -31,15 +73,7 @@ pub fn split_pdf(
     if page_count == 0 {
         return Err(PdfError::EmptyPageSelection);
     }
-    let pages_per_file = match mode {
-        SplitMode::EveryPage => 1,
-        SplitMode::PagesPerFile(0) => {
-            return Err(PdfError::Tool(
-                "pages per split file must be greater than zero".to_owned(),
-            ));
-        }
-        SplitMode::PagesPerFile(pages) => pages,
-    };
+    let groups = groups(page_count)?;
     fs::create_dir_all(output_directory).map_err(|error| PdfError::Io(error.to_string()))?;
     let stem = input
         .file_stem()
@@ -48,11 +82,8 @@ pub fn split_pdf(
         .unwrap_or_else(|| "split".to_owned());
     let mut output_paths = Vec::new();
 
-    for (chunk_index, first) in (1..=page_count).step_by(pages_per_file).enumerate() {
-        let last = first
-            .saturating_add(pages_per_file.saturating_sub(1) as u32)
-            .min(page_count);
-        let keep: Vec<u32> = (first..=last).collect();
+    for (chunk_index, keep) in groups.into_iter().enumerate() {
+        let keep: std::collections::HashSet<_> = keep.into_iter().collect();
         let delete: Vec<u32> = (1..=page_count)
             .filter(|page| !keep.contains(page))
             .collect();

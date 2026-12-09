@@ -29,7 +29,7 @@ targets:
         CFBundleIconFile: sanson
         CFBundleDocumentTypes:
           - CFBundleTypeName: PDF
-            CFBundleTypeRole: Viewer
+            CFBundleTypeRole: Editor
             LSHandlerRank: Alternate
             LSItemContentTypes: [com.adobe.pdf]
             NSDocumentClass: SansonDocument

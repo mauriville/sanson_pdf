@@ -8,13 +8,14 @@ struct PageCanvas: NSViewRepresentable {
     let fields: [FormField]
     let highlightFields: Bool
     let signaturePlacement: SignaturePlacement?
+    let formEnabled: Bool
 
     func makeNSView(context: Context) -> PageScrollView {
         PageScrollView(model: model, document: document)
     }
 
     func updateNSView(_ view: PageScrollView, context: Context) {
-        view.updateForms(fields, highlight: highlightFields)
+        view.updateForms(fields, highlight: highlightFields, enabled: formEnabled)
         view.updateSignature(signaturePlacement)
     }
 
@@ -79,8 +80,10 @@ final class PageScrollView: NSScrollView {
     private var updating = false
     private var fittedInitially = false
     private var currentPage = 0
+    private let openingPage: Int
     private var pageFields: [UInt32: [FormField]] = [:]
     private var highlights = true
+    private var formEnabled = true
     private var signatureView: SignatureStampView?
 
     init(model: ViewerModel, document: DocumentInfo) {
@@ -88,8 +91,10 @@ final class PageScrollView: NSScrollView {
         sizes = document.pageSizes
         zoom = model.zoom
         currentPage = model.currentPage
+        openingPage = model.currentPage
         pageFields = Dictionary(grouping: model.fields, by: \.id.pageIndex)
         highlights = model.highlightFields
+        formEnabled = model.canFill
         let layout = PageLayout(pages: document.pageSizes, zoom: model.zoom, gap: Self.gap)
         pageLayout = layout
         frames = layout.frames()
@@ -113,8 +118,8 @@ final class PageScrollView: NSScrollView {
         if !fittedInitially, contentSize.width > 100, !frames.isEmpty {
             fittedInitially = true
             resizeDesk()
-            if model?.pageRevision == 0 { perform(.fitWidth) }
-            else { jump(to: currentPage) }
+            if model?.pageRevision == 0, model?.restoresPosition == false, model?.defaultFitWidth == true { perform(.fitWidth) }
+            else { jump(to: openingPage) }
         }
         refresh()
     }
@@ -167,15 +172,16 @@ final class PageScrollView: NSScrollView {
         for tile in tiles.values { tile.task?.cancel() }
     }
 
-    func updateForms(_ fields: [FormField], highlight: Bool) {
+    func updateForms(_ fields: [FormField], highlight: Bool, enabled: Bool) {
         pageFields = Dictionary(grouping: fields, by: \.id.pageIndex)
         highlights = highlight
+        formEnabled = enabled
         for (page, tile) in tiles { updateForm(on: tile, page: page) }
     }
 
     func invalidateFormPages(_ pages: Set<Int>) {
         guard let model else { return }
-        updateForms(model.fields, highlight: model.highlightFields)
+        updateForms(model.fields, highlight: model.highlightFields, enabled: model.canFill)
         for page in pages {
             guard let tile = tiles[page] else { continue }
             tile.key = nil
@@ -242,7 +248,7 @@ final class PageScrollView: NSScrollView {
             tile.addSubview(form)
         }
         form.frame = tile.bounds
-        form.update(fields: fields, zoom: CGFloat(zoom), highlight: highlights, enabled: model.canFill)
+        form.update(fields: fields, zoom: CGFloat(zoom), highlight: highlights, enabled: formEnabled)
     }
 
     private func jump(to page: Int) {

@@ -18,7 +18,9 @@ final class ViewerModel {
     var revision: UInt64 { state?.revision ?? 0 }
     var pageRevision: UInt64 { state?.pageRevision ?? 0 }
     var fields: [FormField] { state?.fields ?? [] }
-    var highlightFields = true
+    var highlightFields = UserDefaults.standard.object(forKey: Preferences.highlight) as? Bool ?? true
+    private(set) var restoresPosition = false
+    let defaultFitWidth = UserDefaults.standard.object(forKey: Preferences.fitWidth) as? Bool ?? true
     private(set) var loading = false
     private(set) var passwordRequired = false
     private(set) var error: String?
@@ -26,11 +28,16 @@ final class ViewerModel {
     var zoom: Float = 1
     var showPagePicker = false
     var showSignatures = false
+    var showTools = false
+    private(set) var toolRunning = false
+    private(set) var toolError: String?
+    private(set) var toolResult: ToolResult?
     var signaturePlacement: SignaturePlacement?
     var selection: Set<Int> = []
     var actionError: String?
     private(set) var busy = false
-    var canEdit: Bool { info?.encrypted == false && !busy }
+    var saving = false
+    var canEdit: Bool { info?.encrypted == false && !busy && !saving }
     var canDelete: Bool { canEdit && selectedPages.count < Int(info?.pageCount ?? 0) }
     var selectedPages: [UInt32] {
         let pages = selection.isEmpty ? [currentPage] : selection.sorted()
@@ -38,6 +45,7 @@ final class ViewerModel {
     }
     let dragID = UUID().uuidString
     @ObservationIgnored var didChange: ((Bool) -> Void)?
+    @ObservationIgnored var sessionChanged: ((DocumentSession?) -> Void)?
     @ObservationIgnored weak var canvas: PageScrollView?
     @ObservationIgnored var command: Command? {
         didSet {
@@ -46,14 +54,16 @@ final class ViewerModel {
     }
 
     private var engine: PdfEngine?
-    private(set) var session: DocumentSession?
+    private(set) var session: DocumentSession? {
+        didSet { sessionChanged?(session) }
+    }
     private var openTask: Task<Void, Never>?
     private(set) var editTask: Task<Void, Never>?
     private let thumbnails = NSCache<NSNumber, CGImage>()
     private var fieldVersions: [UInt32: UInt64] = [:]
     private var formQueue: [(FieldId, FieldValue)] = []
     private var formFailure = false
-    var canFill: Bool { info?.encrypted == false && (!busy || !formQueue.isEmpty || filling) }
+    var canFill: Bool { info?.encrypted == false && !saving && (!busy || filling) }
     private var filling = false
 
     init(source: URL?) {
@@ -86,6 +96,12 @@ final class ViewerModel {
                 guard !Task.isCancelled else { return }
                 self.engine = engine
                 self.session = session
+                if let saved = UserDefaults.standard.dictionary(forKey: Preferences.positions)?[source.standardizedFileURL.path] as? [String: Double],
+                   let page = saved["page"], let scale = saved["zoom"], page >= 0, page < Double(session.info().document.pageCount) {
+                    currentPage = Int(page)
+                    zoom = clampZoom(zoom: Float(scale))
+                    restoresPosition = true
+                }
                 state = session.info()
             } catch SansonError.PasswordRequired {
                 guard !Task.isCancelled else { return }
@@ -102,10 +118,24 @@ final class ViewerModel {
     }
 
     func close() {
+        rememberPosition()
         openTask?.cancel()
         state = nil
         session = nil
         engine = nil
+    }
+
+    func rememberPosition() {
+        guard let source, info != nil else { return }
+        let defaults = UserDefaults.standard
+        var positions = defaults.dictionary(forKey: Preferences.positions) ?? [:]
+        let key = source.standardizedFileURL.path
+        if positions.count >= 100, positions[key] == nil,
+           let oldest = positions.min(by: { entry, other in
+               ((entry.value as? [String: Double])?["date"] ?? 0) < ((other.value as? [String: Double])?["date"] ?? 0)
+           })?.key { positions.removeValue(forKey: oldest) }
+        positions[key] = ["page": Double(currentPage), "zoom": Double(zoom), "date": Date().timeIntervalSince1970]
+        defaults.set(positions, forKey: Preferences.positions)
     }
 
     func apply(_ edit: PageEdit) {
@@ -163,6 +193,32 @@ final class ViewerModel {
         Task {
             guard await settleFormEdits(), canEdit, let session, !fields.isEmpty else { return }
             run { try session.flattenForms() }
+        }
+    }
+
+    func runTool(_ tool: PdfTool, source external: URL?, output: URL) {
+        guard !toolRunning else { return }
+        if let source, source.resolvingSymlinksInPath().standardizedFileURL ==
+            output.resolvingSymlinksInPath().standardizedFileURL {
+            toolError = "Choose an output file other than the open PDF."
+            toolResult = nil
+            return
+        }
+        toolRunning = true
+        toolError = nil
+        toolResult = nil
+        Task {
+            defer { toolRunning = false }
+            guard await settleFormEdits() else { return }
+            do {
+                let engine = try await Self.sharedEngine()
+                let session = external == nil ? self.session : nil
+                let input = (external ?? source)?.path
+                let path = output.path
+                toolResult = try await Task.detached {
+                    try engine.runTool(tool: tool, session: session, source: input, output: path)
+                }.value
+            } catch { toolError = Self.message(for: error) }
         }
     }
 
@@ -330,7 +386,7 @@ final class ViewerModel {
         didChange?(info.document.dirty)
     }
 
-    static func message(for error: Error) -> String {
+    nonisolated static func message(for error: Error) -> String {
         if case SansonError.OperationFailed(let message) = error { return message }
         return error.localizedDescription
     }

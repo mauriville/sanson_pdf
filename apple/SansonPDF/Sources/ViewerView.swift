@@ -18,7 +18,8 @@ struct ViewerView: View {
                         .navigationSplitViewColumnWidth(min: 128, ideal: 164, max: 230)
                 } detail: {
                     PageCanvas(model: model, document: document, fields: model.fields,
-                               highlightFields: model.highlightFields, signaturePlacement: model.signaturePlacement)
+                               highlightFields: model.highlightFields, signaturePlacement: model.signaturePlacement,
+                               formEnabled: model.canFill)
                         .id("\(document.id):\(model.pageRevision)")
                         .overlay(alignment: .bottom) {
                             if model.signaturePlacement != nil {
@@ -35,6 +36,7 @@ struct ViewerView: View {
                 startView
             }
         }
+        .inspector(isPresented: $model.showTools) { ToolsInspector(model: model) }
         .toolbar {
             if let document = model.info {
                 ToolbarItemGroup(placement: .automatic) {
@@ -69,12 +71,16 @@ struct ViewerView: View {
                             .help("Encrypted PDF — open an unlocked copy to edit")
                             .accessibilityLabel("Encrypted PDF, read-only")
                     }
-                    if model.busy { ProgressView().controlSize(.small).accessibilityLabel("Working on PDF") }
+                    if model.busy || model.saving { ProgressView().controlSize(.small).accessibilityLabel("Working on PDF") }
                 }
             }
             ToolbarItem(placement: .primaryAction) {
                 Button(action: openDocument) { Label("Open PDF", systemImage: "folder") }
                     .help("Open PDF")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button { model.showTools.toggle() } label: { Label("Tools", systemImage: "sidebar.right") }
+                    .help("Tools")
             }
         }
         .sheet(isPresented: $model.showSignatures) {
@@ -306,6 +312,7 @@ struct ViewerView: View {
 }
 
 private struct ThumbnailCell: View {
+    @AppStorage(Preferences.thumbnailWidth) private var thumbnailWidth = 110
     let model: ViewerModel
     let page: Int
     let size: PageSize
@@ -325,7 +332,7 @@ private struct ThumbnailCell: View {
                         }
                     }
                     .aspectRatio(CGFloat(size.widthPt / max(1, size.heightPt)), contentMode: .fit)
-                    .frame(maxWidth: 110, maxHeight: 128)
+                    .frame(maxWidth: CGFloat(thumbnailWidth), maxHeight: CGFloat(thumbnailWidth + 18))
                     .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
                 Text("\(page + 1)")
                     .font(.caption.monospacedDigit().weight(current ? .semibold : .regular))

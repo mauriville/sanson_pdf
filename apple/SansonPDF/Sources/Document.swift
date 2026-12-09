@@ -1,11 +1,16 @@
 import AppKit
 import SansonCore
+import os
 
 @objc(SansonDocument)
 final class SansonDocument: NSDocument {
     private var source: URL?
     private var model: ViewerModel?
-    private var writtenContent: UInt64?
+    private struct WriteState {
+        var session: DocumentSession?
+        var content: UInt64?
+    }
+    private let writeState = OSAllocatedUnfairLock(initialState: WriteState())
 
     override func read(from url: URL, ofType typeName: String) throws {
         // The Rust open is asynchronous. The document window presents progress and
@@ -16,6 +21,9 @@ final class SansonDocument: NSDocument {
     override func makeWindowControllers() {
         let viewer = ViewerModel(source: source)
         model = viewer
+        viewer.sessionChanged = { [weak self] session in
+            self?.writeState.withLock { $0.session = session }
+        }
         viewer.didChange = { [weak self] dirty in
             guard let self, dirty != isDocumentEdited else { return }
             updateChangeCount(dirty ? .changeDone : .changeCleared)
@@ -27,31 +35,23 @@ final class SansonDocument: NSDocument {
     }
 
     override nonisolated func write(to url: URL, ofType typeName: String) throws {
-        try MainActor.assumeIsolated {
-            guard let model, let session = model.session, model.canEdit else {
-                throw CocoaError(.fileWriteNoPermission)
-            }
-            do {
-                writtenContent = try session.writeCopy(path: url.path)
-            } catch {
-                throw NSError(domain: "SansonPDF.Save", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: ViewerModel.message(for: error)
-                ])
-            }
+        guard let session = writeState.withLock({ $0.session }) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        unblockUserInteraction()
+        do {
+            let content = try session.writeCopy(path: url.path)
+            writeState.withLock { $0.content = content }
+        } catch {
+            throw NSError(domain: "SansonPDF.Save", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: ViewerModel.message(for: error)
+            ])
         }
     }
 
-    override nonisolated func writeSafely(
+    override func canAsynchronouslyWrite(
         to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType
-    ) throws {
-        defer { MainActor.assumeIsolated { writtenContent = nil } }
-        try super.writeSafely(to: url, ofType: typeName, for: saveOperation)
-        MainActor.assumeIsolated {
-            if let content = writtenContent, saveOperation == .saveOperation || saveOperation == .saveAsOperation {
-                model?.markSaved(content: content, at: url)
-            }
-        }
-    }
+    ) -> Bool { true }
 
     override func save(
         to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
@@ -66,7 +66,20 @@ final class SansonDocument: NSDocument {
                 completionHandler(CocoaError(.userCancelled))
                 return
             }
-            super.save(to: url, ofType: typeName, for: saveOperation, completionHandler: completionHandler)
+            guard !model.saving else {
+                completionHandler(CocoaError(.userCancelled))
+                return
+            }
+            model.saving = true
+            writeState.withLock { $0.content = nil }
+            super.save(to: url, ofType: typeName, for: saveOperation) { [self] error in
+                let content = writeState.withLock { $0.content }
+                if error == nil, let content, saveOperation == .saveOperation || saveOperation == .saveAsOperation {
+                    model.markSaved(content: content, at: url)
+                }
+                model.saving = false
+                completionHandler(error)
+            }
         }
     }
 

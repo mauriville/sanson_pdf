@@ -78,6 +78,15 @@ pub fn add_page_numbers(
     output: impl AsRef<Path>,
     options: &PageNumberOptions,
 ) -> Result<(), PdfError> {
+    add_page_numbers_from(input, output, options, 1)
+}
+
+pub fn add_page_numbers_from(
+    input: impl AsRef<Path>,
+    output: impl AsRef<Path>,
+    options: &PageNumberOptions,
+    start: u32,
+) -> Result<(), PdfError> {
     validate_text_options(&options.format, options.font_size)?;
     if !options.margin.is_finite() || options.margin < 0.0 {
         return Err(PdfError::Tool(
@@ -94,7 +103,10 @@ pub fn add_page_numbers(
     for (page_number, page_id) in pages {
         let text = options
             .format
-            .replace("{page}", &page_number.to_string())
+            .replace(
+                "{page}",
+                &(u64::from(page_number) + u64::from(start) - 1).to_string(),
+            )
             .replace("{total}", &total.to_string());
         let crop = get_page_rect(&document, page_id, b"CropBox")
             .or_else(|_| get_page_rect(&document, page_id, b"MediaBox"))?;

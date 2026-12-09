@@ -5,6 +5,92 @@ import XCTest
 
 final class ViewerTests: XCTestCase {
     @MainActor
+    func testReopenRestoresPageAndZoom() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("restore.pdf")
+        try FileManager.default.copyItem(at: fixture(named: "multipage-220.pdf"), to: url)
+        let model = ViewerModel(source: url)
+        model.open()
+        try await waitForOpen(model)
+        model.currentPage = 80
+        model.zoom = 1.4
+        model.close()
+
+        let reopened = ViewerModel(source: url)
+        reopened.open()
+        defer { reopened.close() }
+        try await waitForOpen(reopened)
+        let scroll = PageScrollView(model: reopened, document: try XCTUnwrap(reopened.info))
+        scroll.frame.size = CGSize(width: 640, height: 480)
+        scroll.layoutSubtreeIfNeeded()
+        await Task.yield()
+        XCTAssertEqual(reopened.currentPage, 80)
+        XCTAssertEqual(reopened.zoom, 1.4, accuracy: 0.01)
+        scroll.cancelRenders()
+    }
+
+    @MainActor
+    func testInspectorToolsExportCurrentSessionWithoutSavingOriginal() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = ViewerModel(source: fixture(named: "sample.pdf"))
+        model.open()
+        defer { model.close() }
+        try await waitForOpen(model)
+        let original = try XCTUnwrap(model.info?.pageSizes.first)
+        model.apply(.rotate(pages: [0], degrees: 90))
+        await model.editTask?.value
+        let revision = model.revision
+
+        func run(_ tool: PdfTool, _ filename: String) async throws -> URL {
+            model.runTool(tool, source: nil, output: folder.appendingPathComponent(filename))
+            let deadline = ContinuousClock.now + .seconds(10)
+            while model.toolRunning && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertNil(model.toolError)
+            let path = try XCTUnwrap(model.toolResult?.paths.first)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+            return URL(fileURLWithPath: path)
+        }
+
+        let encrypted = try await run(.protect(password: "fixture password", ownerPassword: nil,
+            permissions: Permissions(print: true, copy: true, modify: true, annotate: true,
+                                     fillForms: true, assemble: true)), "protected.pdf")
+        let split = try await run(.split(pagesPerFile: 1, ranges: "1"), "")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: split.path).count, 1)
+        let text = try await run(.exportText(markdown: true), "export.md")
+        XCTAssertFalse(try String(contentsOf: text, encoding: .utf8).isEmpty)
+        _ = try await run(.pageNumbers(format: "{page}", start: 5, fontSize: 12, margin: 20, position: .bottomRight), "numbered.pdf")
+        _ = try await run(.watermark(text: "DRAFT", fontSize: 20, opacity: 0.3, angle: -20), "watermarked.pdf")
+        _ = try await run(.crop(left: 10, top: 10, right: 10, bottom: 10), "cropped.pdf")
+        _ = try await run(.repair, "repaired.pdf")
+        let rendered = try await run(.exportImages(dpi: 72, jpeg: false), "")
+        let image = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: rendered, includingPropertiesForKeys: nil).first)
+        _ = try await run(.createPdf(images: [image.path], dpi: 72, fit: .a4), "images.pdf")
+        XCTAssertEqual(model.revision, revision)
+        XCTAssertTrue(model.info?.dirty == true)
+
+        let lockedDocument = ViewerModel(source: encrypted)
+        lockedDocument.open(password: "fixture password")
+        defer { lockedDocument.close() }
+        try await waitForOpen(lockedDocument)
+        XCTAssertTrue(lockedDocument.info?.encrypted == true)
+        XCTAssertEqual(lockedDocument.info?.pageSizes.first?.widthPt, original.heightPt)
+        let output = folder.appendingPathComponent("unlocked.pdf")
+        lockedDocument.runTool(.unlock(password: "fixture password"), source: nil, output: output)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while lockedDocument.toolRunning && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNil(lockedDocument.toolError)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: output.path))
+    }
+
+    @MainActor
     func testSignaturePlacementChangesRenderedPageAndCanBeUndone() async throws {
         let model = ViewerModel(source: fixture(named: "sample.pdf"))
         model.open()

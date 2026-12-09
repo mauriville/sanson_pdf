@@ -1,6 +1,6 @@
 # Sanson PDF
 
-A native PDF desk for Windows and macOS, built with Rust, GPUI Kit, and PDFium.
+A native PDF desk with a shared Rust/PDFium core, a SwiftUI app on macOS, and a GPUI app on Windows.
 
 ## Windows setup
 
@@ -28,20 +28,16 @@ A native PDF desk for Windows and macOS, built with Rust, GPUI Kit, and PDFium.
 
 ## macOS setup
 
-Install the full Xcode app (the Metal toolchain is required), Rust stable, and the Apple
-Command Line Tools. Then download the matching universal PDFium library and run the app:
+Install Xcode 26 or later, XcodeGen (`brew install xcodegen`), and Rust stable.
+Then install PDFium and run the app:
 
 ```sh
-rustup default stable
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
 ./scripts/get-pdfium.sh
-cargo run -p sanson-pdf -- test-files/sample.pdf
+make run
 ```
 
-The release bundle currently targets Apple Silicon (`aarch64-apple-darwin`). It is ad-hoc
-signed for local use; distribution outside your Mac requires Developer ID signing and
-notarization.
-
-### SwiftUI migration
+### Shared Swift bridge
 
 `crates/sanson-ffi` exposes the shared Rust PDF engine to Swift through UniFFI.
 Generate the local `apple/SansonCore` Swift package binaries and run its smoke test:
@@ -74,7 +70,11 @@ Click a form field to fill it in, or use the Form menu to flatten the form.
 Use **Form → Signatures…** to draw or import a signature and save it to your
 local library. Drag the preview or its bottom-right handle, then press Return
 to place it or Escape to cancel. Placement is undoable.
-Use the GPUI app for PDF tools during the migration.
+Open **View → Tools** (⌥⌘I) to protect, unlock, split, crop, number, watermark,
+repair, or convert PDFs. Tools export separate files, including any unsaved edits
+from the current PDF. Use **File → Standalone Tools…** to convert images or repair
+a PDF when no document is open. **Sanson PDF → Settings…** controls zoom defaults,
+form highlights, thumbnail size, and the signature library folder.
 
 ## App icons
 
@@ -90,16 +90,15 @@ The Windows icon is embedded in the executable at build time. The macOS bundle i
 
 ## Release bundles
 
-On an Apple Silicon Mac, install PDFium and build the `.app` bundle and DMG:
+For local use on macOS, build the universal Release app and ad-hoc signed DMG:
 
 ```sh
 ./scripts/get-pdfium.sh
-cargo run -p xtask -- bundle-mac
+make dmg
 ```
 
-Outputs are written to `target/bundle/`:
-`Sanson PDF.app` and `Sanson-PDF-<version>-mac-arm64.dmg`. The bundle contains the app, the
-CLI executable, and an arm64 copy of PDFium.
+The DMG is `target/bundle/Sanson-PDF-<version>-mac-universal.dmg`. It contains the
+native app for Apple Silicon and Intel, bundled PDFium, and an Applications shortcut.
 
 On Windows x64, install PDFium and Inno Setup 6, then build the ZIP and setup installer:
 
@@ -112,8 +111,8 @@ The ZIP contains `sanson-pdf.exe`, `sanson-cli.exe`, and `pdfium.dll`. The insta
 Sanson PDF as an app that can open PDFs and offers to open Windows Default Apps settings so you
 can select it as the default. Windows controls the final default-app choice.
 
-The `release` GitHub Actions workflow builds both platform bundles on `v*` tags or by manual
-dispatch and uploads them as workflow artifacts; it does not publish a GitHub Release.
+The `release` GitHub Actions workflow builds Windows bundles on `v*` tags or by
+manual dispatch. The Mac DMG is built locally.
 
 ## Development checks
 

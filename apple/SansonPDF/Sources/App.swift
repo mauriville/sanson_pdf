@@ -18,12 +18,14 @@ enum SansonApp {
         let bar = NSMenu()
         let app = addMenu("Sanson PDF", to: bar)
         app.addItem(withTitle: "About Sanson PDF", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",").target = delegate
         app.addItem(.separator())
         app.addItem(withTitle: "Quit Sanson PDF", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = addMenu("File", to: bar)
         file.addItem(withTitle: "Open…", action: #selector(NSDocumentController.openDocument(_:)), keyEquivalent: "o")
             .target = NSDocumentController.shared
+        file.addItem(withTitle: "Standalone Tools…", action: #selector(AppDelegate.showStandaloneTools(_:)), keyEquivalent: "").target = delegate
         let recent = addMenu("Open Recent", to: file)
         recent.delegate = delegate
         file.addItem(.separator())
@@ -57,6 +59,8 @@ enum SansonApp {
         let jump = view.addItem(withTitle: "Go to Page…", action: #selector(ViewerWindow.goToPage(_:)), keyEquivalent: "g")
         jump.keyEquivalentModifierMask = [.command, .option]
         view.addItem(withTitle: "Highlight Fields", action: #selector(ViewerWindow.toggleFieldHighlights(_:)), keyEquivalent: "")
+        let tools = view.addItem(withTitle: "Tools", action: #selector(ViewerWindow.toggleTools(_:)), keyEquivalent: "i")
+        tools.keyEquivalentModifierMask = [.command, .option]
 
         let form = addMenu("Form", to: bar)
         form.addItem(withTitle: "Flatten Form…", action: #selector(ViewerWindow.flattenForm(_:)), keyEquivalent: "")
@@ -81,6 +85,31 @@ enum SansonApp {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var openPanel: NSOpenPanel?
+    private var preferencesWindow: NSWindow?
+    private var standaloneWindow: ViewerWindow?
+
+    @objc func showSettings(_ sender: Any?) {
+        if preferencesWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: PreferencesView()))
+            window.title = "Sanson PDF Settings"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            preferencesWindow = window
+        }
+        preferencesWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func showStandaloneTools(_ sender: Any?) {
+        if standaloneWindow == nil {
+            let window = ViewerWindow(model: ViewerModel(source: nil))
+            window.title = "Sanson PDF Tools"
+            window.isReleasedWhenClosed = false
+            standaloneWindow = window
+        }
+        standaloneWindow?.model.showTools = true
+        standaloneWindow?.makeKeyAndOrderFront(nil)
+    }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }
 
@@ -162,6 +191,7 @@ final class ViewerWindow: NSWindow {
     @objc func fitPage(_ sender: Any?) { model.command = .fitPage }
     @objc func goToPage(_ sender: Any?) { model.showPagePicker = model.info != nil }
     @objc func toggleFieldHighlights(_ sender: Any?) { model.highlightFields.toggle() }
+    @objc func toggleTools(_ sender: Any?) { model.showTools.toggle() }
     @objc func showSignatures(_ sender: Any?) { if model.canEdit { model.showSignatures = true } }
     @objc func flattenForm(_ sender: Any?) {
         guard model.canFill, !model.fields.isEmpty else { return }
@@ -194,7 +224,11 @@ final class ViewerWindow: NSWindow {
     @objc func extractPages(_ sender: Any?) { model.presentExtract(in: self) }
     @objc func savePDF(_ sender: Any?) { document?.save(sender) }
     @objc func savePDFAs(_ sender: Any?) { document?.saveAs(sender) }
-    @objc func duplicatePDF(_ sender: Any?) { document?.duplicate(sender) }
+    @objc func duplicatePDF(_ sender: Any?) {
+        Task {
+            if await model.settleFormEdits(), model.canEdit { document?.duplicate(sender) }
+        }
+    }
     @objc func undoPageEdit(_ sender: Any?) { document?.undoManager?.undo() }
     @objc func redoPageEdit(_ sender: Any?) { document?.undoManager?.redo() }
     @objc func revertPDF(_ sender: Any?) {

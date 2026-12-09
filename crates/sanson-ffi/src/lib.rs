@@ -4,6 +4,9 @@ use std::{path::PathBuf, sync::Arc};
 
 use sanson_core::{Engine, PdfError, RenderTicket, session};
 
+mod tools;
+pub use tools::*;
+
 uniffi::setup_scaffolding!();
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]

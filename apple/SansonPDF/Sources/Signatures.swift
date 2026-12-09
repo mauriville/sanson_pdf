@@ -18,6 +18,9 @@ struct SignaturePlacement {
 
 private enum SignatureStore {
     static func folder() throws -> URL {
+        if let path = UserDefaults.standard.string(forKey: Preferences.signatureFolder), !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                appropriateFor: nil, create: true)
         let folder = root.appendingPathComponent("SansonPDF/Signatures", isDirectory: true)
