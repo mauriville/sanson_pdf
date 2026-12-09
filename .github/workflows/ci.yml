@@ -11,18 +11,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
+          components: clippy, rustfmt
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - run: brew install xcodegen
       - run: bash ./scripts/get-pdfium.sh
+      - name: Format
+        run: cargo fmt --check -p sanson-core -p sanson-ffi -p sanson-cli -p xtask
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -p sanson-core -p sanson-ffi -p sanson-cli -p xtask -- -D warnings
       - run: make test
 
-  checks:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  windows:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -34,29 +35,20 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets -p sanson-core -p sanson-ffi -p sanson-cli -p xtask -- -D warnings
       - name: Install PDFium (Windows)
-        if: runner.os == 'Windows'
         shell: pwsh
         run: .\scripts\get-pdfium.ps1
-      - name: Install PDFium (macOS)
-        if: runner.os == 'macOS'
-        run: bash ./scripts/get-pdfium.sh
       - name: Install UniFFI C# generator
-        if: runner.os == 'Windows'
         shell: pwsh
         run: cargo install uniffi-bindgen-cs --locked --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag 'v0.12.1+v0.32.2'
       - name: Generate Windows bindings and native libraries
-        if: runner.os == 'Windows'
         run: cargo run --locked -p xtask -- windows-core
       - name: Install .NET 10 SDK
-        if: runner.os == 'Windows'
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
       - name: Build WinUI app
-        if: runner.os == 'Windows'
         run: dotnet build windows/SansonPDF.slnx --configuration Release
       - name: Test Windows bindings
-        if: runner.os == 'Windows'
         run: dotnet test windows/SansonCore.Tests/SansonCore.Tests.csproj --configuration Release
       - name: Test
         run: cargo test --locked -p sanson-core -p sanson-ffi -p sanson-cli -p xtask
