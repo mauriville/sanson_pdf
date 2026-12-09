@@ -4,10 +4,13 @@ ARCH := $(shell uname -m)
 RUST_BIN := $(shell if command -v rustup >/dev/null 2>&1; then rustup which cargo 2>/dev/null | xargs dirname 2>/dev/null; fi)
 CARGO_CMD = env PATH="$(if $(RUST_BIN),$(RUST_BIN):)$(PATH)" cargo
 
-.PHONY: mac run test test-rust test-mac xcode
+.PHONY: mac run test test-rust test-mac xcode dmg
 
 mac:
 	$(CARGO_CMD) run --locked -p xtask -- mac-app
+
+dmg:
+	$(CARGO_CMD) run --locked -p xtask -- mac-release
 
 run: mac
 	$(if $(strip $(PDF)),open -a "$(APP)" "$(PDF)",open "$(APP)")

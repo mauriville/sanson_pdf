@@ -8,9 +8,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             generate_icons()?;
             println!("Generated Windows and macOS icons in assets/app-icon/");
         }
-        Some("bundle-mac") => bundle::mac()?,
         Some("bundle-windows") => bundle::windows()?,
-        Some(command @ ("apple" | "mac-app")) => {
+        Some(command @ ("apple" | "mac-app" | "mac-release" | "bundle-mac")) => {
+            let release = matches!(command, "mac-release" | "bundle-mac");
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
             let status = Command::new("bash")
                 .arg(root.join("scripts/build-apple-core.sh"))
@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if !status.success() {
                 return Err(format!("Apple core build failed: {status}").into());
             }
-            if command == "mac-app" {
+            if command != "apple" {
                 let project = root.join("apple/SansonPDF");
                 let status = Command::new("xcodegen").current_dir(&project).status()?;
                 if !status.success() {
@@ -27,6 +27,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let status = Command::new("xcodebuild")
                     .current_dir(project)
                     .args(["-project", "SansonPDF.xcodeproj", "-scheme", "SansonPDF"])
+                    .args(["-configuration", if release { "Release" } else { "Debug" }])
                     .arg("-derivedDataPath")
                     .arg(root.join("target/apple-app"))
                     .args([
@@ -39,7 +40,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 if !status.success() {
                     return Err(format!("Mac app build failed: {status}").into());
                 }
-                println!("Built target/apple-app/Build/Products/Debug/Sanson PDF.app");
+                if release {
+                    bundle::mac()?;
+                } else {
+                    println!("Built target/apple-app/Build/Products/Debug/Sanson PDF.app");
+                }
             }
         }
         Some("gen-form-fixture") => {
@@ -49,7 +54,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         _ => {
             eprintln!("Usage: cargo run -p xtask -- icons");
-            eprintln!("Usage: cargo run -p xtask -- bundle-mac");
+            eprintln!("Usage: cargo run -p xtask -- mac-release");
             eprintln!("Usage: cargo run -p xtask -- bundle-windows");
             eprintln!("Usage: cargo run -p xtask -- apple");
             eprintln!("Usage: cargo run -p xtask -- mac-app");

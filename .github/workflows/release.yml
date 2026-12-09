@@ -10,24 +10,6 @@ permissions:
   contents: read
 
 jobs:
-  macos:
-    name: macOS Apple Silicon bundle
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Install PDFium
-        run: bash ./scripts/get-pdfium.sh
-      - name: Build app bundle and DMG
-        run: cargo run -p xtask -- bundle-mac
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sanson-pdf-macos-arm64
-          path: target/bundle/*.dmg
-          if-no-files-found: error
-          retention-days: 30
-
   windows:
     name: Windows x64 ZIP and installer
     runs-on: windows-latest

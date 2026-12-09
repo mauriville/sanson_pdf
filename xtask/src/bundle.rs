@@ -154,74 +154,9 @@ fn bundle_mac() -> Result<(), Box<dyn Error>> {
     use std::os::unix::fs::symlink;
 
     let root = workspace_root()?;
-    let target = "aarch64-apple-darwin";
-    let pdfium = root.join("vendor/pdfium/mac-universal/libpdfium.dylib");
-    if !pdfium.is_file() {
-        return Err(io::Error::other("PDFium is missing; run scripts/get-pdfium.sh first").into());
-    }
-
-    run(
-        &root,
-        Command::new("cargo").args([
-            "build",
-            "--release",
-            "--target",
-            target,
-            "-p",
-            "sanson-pdf",
-            "-p",
-            "sanson-cli",
-        ]),
-    )?;
-
+    let app = root.join("target/apple-app/Build/Products/Release/Sanson PDF.app");
     let bundle_dir = root.join("target/bundle");
     fs::create_dir_all(&bundle_dir)?;
-    let app = bundle_dir.join("Sanson PDF.app");
-    recreate_dir(&app)?;
-    let contents = app.join("Contents");
-    let macos_dir = contents.join("MacOS");
-    let frameworks_dir = contents.join("Frameworks");
-    let resources_dir = contents.join("Resources");
-    fs::create_dir_all(&macos_dir)?;
-    fs::create_dir_all(&frameworks_dir)?;
-    fs::create_dir_all(&resources_dir)?;
-
-    let release_dir = root.join(format!("target/{target}/release"));
-    copy_required(
-        &release_dir.join("sanson-pdf"),
-        &macos_dir.join("sanson-pdf"),
-    )?;
-    copy_required(
-        &release_dir.join("sanson-cli"),
-        &macos_dir.join("sanson-cli"),
-    )?;
-    copy_required(
-        &root.join("assets/app-icon/sanson.icns"),
-        &resources_dir.join("AppIcon.icns"),
-    )?;
-    fs::write(contents.join("Info.plist"), mac_info_plist())?;
-
-    let bundled_pdfium = frameworks_dir.join("libpdfium.dylib");
-    run(
-        &root,
-        Command::new("lipo")
-            .args(["-thin", "arm64"])
-            .arg(&pdfium)
-            .arg("-output")
-            .arg(&bundled_pdfium),
-    )?;
-    run(
-        &root,
-        Command::new("codesign")
-            .args(["--force", "--sign", "-", "--timestamp=none"])
-            .arg(&bundled_pdfium),
-    )?;
-    run(
-        &root,
-        Command::new("codesign")
-            .args(["--force", "--deep", "--sign", "-", "--timestamp=none"])
-            .arg(&app),
-    )?;
     run(
         &root,
         Command::new("codesign")
@@ -229,7 +164,7 @@ fn bundle_mac() -> Result<(), Box<dyn Error>> {
             .arg(&app),
     )?;
 
-    let dmg_name = format!("Sanson-PDF-{VERSION}-mac-arm64.dmg");
+    let dmg_name = format!("Sanson-PDF-{VERSION}-mac-universal.dmg");
     let dmg = bundle_dir.join(&dmg_name);
     remove_if_exists(&dmg)?;
     let dmg_stage = bundle_dir.join("mac-dmg-stage");
@@ -254,56 +189,4 @@ fn bundle_mac() -> Result<(), Box<dyn Error>> {
     println!("Created {}", app.display());
     println!("Created {}", dmg.display());
     Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn mac_info_plist() -> String {
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleDevelopmentRegion</key>
-  <string>en</string>
-  <key>CFBundleDisplayName</key>
-  <string>Sanson PDF</string>
-  <key>CFBundleExecutable</key>
-  <string>sanson-pdf</string>
-  <key>CFBundleIconFile</key>
-  <string>AppIcon.icns</string>
-  <key>CFBundleIdentifier</key>
-  <string>com.mauriciovillegas.sansonpdf</string>
-  <key>CFBundleInfoDictionaryVersion</key>
-  <string>6.0</string>
-  <key>CFBundleName</key>
-  <string>Sanson PDF</string>
-  <key>CFBundlePackageType</key>
-  <string>APPL</string>
-  <key>CFBundleShortVersionString</key>
-  <string>{VERSION}</string>
-  <key>CFBundleVersion</key>
-  <string>{VERSION}</string>
-  <key>LSApplicationCategoryType</key>
-  <string>public.app-category.productivity</string>
-  <key>NSHighResolutionCapable</key>
-  <true/>
-  <key>CFBundleDocumentTypes</key>
-  <array>
-    <dict>
-      <key>CFBundleTypeName</key>
-      <string>PDF document</string>
-      <key>CFBundleTypeRole</key>
-      <string>Editor</string>
-      <key>LSHandlerRank</key>
-      <string>Alternate</string>
-      <key>LSItemContentTypes</key>
-      <array>
-        <string>com.adobe.pdf</string>
-      </array>
-    </dict>
-  </array>
-</dict>
-</plist>
-"#
-    )
 }

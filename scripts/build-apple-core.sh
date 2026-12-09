@@ -11,7 +11,8 @@ staging="$(mktemp -d "${TMPDIR:-/tmp}/sanson-swift.XXXXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 
 "$cargo" build --locked -p sanson-ffi --features bindgen --target-dir "$target_dir"
-"$cargo" build --locked -p sanson-ffi --lib --release --target-dir "$target_dir" \
+# Xcode handles stripping the linked app; Rust needn't strip the intermediate archives.
+CARGO_PROFILE_RELEASE_STRIP=none "$cargo" build --locked -p sanson-ffi --lib --release --target-dir "$target_dir" \
     --target aarch64-apple-darwin --target x86_64-apple-darwin
 
 mkdir -p "$staging/generated/Swift" "$staging/headers" "$staging/bindings"

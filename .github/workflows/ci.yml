@@ -5,6 +5,18 @@ on:
   pull_request:
 
 jobs:
+  native-macos:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: brew install xcodegen
+      - run: bash ./scripts/get-pdfium.sh
+      - run: make test
+
   checks:
     strategy:
       fail-fast: false
