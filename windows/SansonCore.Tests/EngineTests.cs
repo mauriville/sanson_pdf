@@ -116,4 +116,22 @@ public sealed class EngineTests(EngineFixture fixture) : IClassFixture<EngineFix
         }
         finally { Directory.Delete(folder, recursive: true); }
     }
+
+    [Fact]
+    public async Task ReportsUncheckedRadioGroupAndFixtureDefaults()
+    {
+        using var session = await fixture.Engine.OpenSession(Fixture("form-sample.pdf"), null);
+        var fields = session.Info().Fields;
+        var radios = fields.Where(field => field.Kind == FormFieldKind.RadioButton).ToArray();
+        Assert.Equal(2, radios.Length);
+        Assert.All(radios, radio => Assert.False(radio.Checked));
+        var name = Assert.Single(fields, field => field.Name == "Name");
+        Assert.Equal("Initial", name.Value);
+        var region = Assert.Single(fields, field => field.Name == "Region");
+        Assert.Equal(2, region.Options.Length);
+        var checkedRadio = session.SetField(radios[0].Id, new FieldValue.Checked(true));
+        var after = checkedRadio.Fields.Where(field => field.Kind == FormFieldKind.RadioButton).ToArray();
+        Assert.True(after[0].Checked);
+        Assert.False(after[1].Checked);
+    }
 }

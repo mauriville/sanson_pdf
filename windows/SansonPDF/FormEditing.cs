@@ -41,6 +41,8 @@ public sealed partial class MainWindow
                 control.BorderBrush = highlightFields
                     ? new SolidColorBrush(Microsoft.UI.Colors.DodgerBlue)
                     : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(0x40, 0x20, 0x20, 0x20));
+            // PDF pages are white, so render the field chrome light in dark windows.
+            control.RequestedTheme = ElementTheme.Light;
             control.FontSize = Math.Clamp(height * 0.5, 9, 16);
             control.Tag = field.Id;
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, field.Name);
@@ -54,6 +56,8 @@ public sealed partial class MainWindow
     }
 
     private static readonly SolidColorBrush FieldPaper = new(Microsoft.UI.Colors.White);
+    private static readonly SolidColorBrush FieldInk =
+        new(Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x1A, 0x1A, 0x1A));
     private static readonly SolidColorBrush FieldAccent =
         new(Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x00, 0x67, 0xC0));
     private static readonly SolidColorBrush FieldOutline =
@@ -64,14 +68,19 @@ public sealed partial class MainWindow
         switch (field.Kind)
         {
             case FormFieldKind.Text when field.Password:
-                var password = new PasswordBox { Password = field.Value, Background = FieldPaper };
+                var password = new PasswordBox
+                {
+                    Password = field.Value, Background = FieldPaper, Foreground = FieldInk,
+                    BorderThickness = new Thickness(0), VerticalContentAlignment = VerticalAlignment.Center
+                };
                 TrackText(field, password, () => password.Password, callback => password.PasswordChanged += callback);
                 return password;
             case FormFieldKind.Text:
                 var text = new TextBox
                 {
                     Text = field.Value, AcceptsReturn = field.Multiline,
-                    Background = FieldPaper, VerticalContentAlignment = VerticalAlignment.Center
+                    Background = FieldPaper, Foreground = FieldInk,
+                    VerticalContentAlignment = VerticalAlignment.Center
                 };
                 TrackText(field, text, () => text.Text, callback => text.TextChanged += (_, _) => callback(text, new RoutedEventArgs()));
                 return text;
@@ -140,7 +149,12 @@ public sealed partial class MainWindow
     {
         // PDF list boxes can hold long lists on one page. A combo box keeps the
         // overlay compact and matches the other choice controls.
-        var choice = (Microsoft.UI.Xaml.Controls.Primitives.Selector)new ComboBox();
+        var choice = (Microsoft.UI.Xaml.Controls.Primitives.Selector)new ComboBox
+        {
+            Background = FieldPaper,
+            Foreground = FieldInk,
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
         choice.ItemsSource = field.Options.Select(option => option.Label).ToArray();
         choice.SelectedIndex = Array.FindIndex(field.Options, option => option.Selected);
         choice.SelectionChanged += (_, _) =>

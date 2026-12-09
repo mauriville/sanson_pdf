@@ -143,10 +143,12 @@ pub(crate) fn list_form_fields(document: &PdfDocument<'_>) -> Result<Vec<FormFie
                         PdfError::Pdfium("PDFium returned an invalid radio field".to_owned())
                     })?;
                     metadata.kind = FormFieldKind::RadioButton;
-                    metadata.checked = radio
-                        .is_checked()
-                        .map_err(|error| PdfError::Pdfium(error.to_string()))?;
                     metadata.value = radio.group_value().unwrap_or_default();
+                    // pdfium-render falls back to comparing the group value with the
+                    // widget's appearance stream. An unset group is the literal "Off"
+                    // for every widget, which would mark the whole group as checked.
+                    metadata.checked =
+                        metadata.value != "Off" && radio.is_checked().unwrap_or(false);
                 }
                 PdfFormFieldType::ComboBox => {
                     let combo = field.as_combo_box_field().ok_or_else(|| {
