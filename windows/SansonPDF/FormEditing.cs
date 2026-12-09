@@ -195,8 +195,16 @@ public sealed partial class MainWindow
     private async void OnHighlightFields(object sender, RoutedEventArgs args)
     {
         if (!await CommitFormEditsAsync()) return;
-        highlightFields = HighlightFieldsItem.IsChecked;
-        pageCanvas?.RefreshOverlays();
+        try
+        {
+            preferences.UpdateSettings(preferences.Settings with { HighlightFields = HighlightFieldsItem.IsChecked });
+            ApplyViewerSettings();
+        }
+        catch (Exception error)
+        {
+            HighlightFieldsItem.IsChecked = highlightFields;
+            ShowRenderError(ErrorMessage(error));
+        }
     }
 
     private async void OnFlatten(object sender, RoutedEventArgs args)

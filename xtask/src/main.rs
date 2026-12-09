@@ -9,15 +9,25 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("Generated Windows and macOS icons in assets/app-icon/");
         }
         Some("bundle-windows") => bundle::windows()?,
-        Some("windows-core") => {
-            let script =
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/build-windows-core.ps1");
+        Some(command @ ("windows-core" | "windows-app" | "windows-install")) => {
+            if !cfg!(windows) {
+                return Err(format!("{command} must run on Windows").into());
+            }
+            let script_name = if command == "windows-core" {
+                "build-windows-core.ps1"
+            } else {
+                "build-windows-app.ps1"
+            };
+            let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../scripts")
+                .join(script_name);
             let status = Command::new("powershell.exe")
                 .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
                 .arg(script)
+                .args((command == "windows-install").then_some("-Install"))
                 .status()?;
             if !status.success() {
-                return Err(format!("Windows core build failed: {status}").into());
+                return Err(format!("{command} failed: {status}").into());
             }
         }
         Some(command @ ("apple" | "mac-app" | "mac-release" | "bundle-mac")) => {
@@ -68,6 +78,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             eprintln!("Usage: cargo run -p xtask -- mac-release");
             eprintln!("Usage: cargo run -p xtask -- bundle-windows");
             eprintln!("Usage: cargo run -p xtask -- windows-core");
+            eprintln!("Usage: cargo run -p xtask -- windows-app");
+            eprintln!("Usage: cargo run -p xtask -- windows-install");
             eprintln!("Usage: cargo run -p xtask -- apple");
             eprintln!("Usage: cargo run -p xtask -- mac-app");
             eprintln!("Usage: cargo run -p xtask -- gen-form-fixture");

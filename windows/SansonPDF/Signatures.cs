@@ -16,8 +16,9 @@ namespace SansonPDF;
 
 public sealed partial class MainWindow
 {
-    private static readonly string SignatureFolder = Path.Combine(
+    private static readonly string DefaultSignatureFolder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SansonPDF", "signatures");
+    private string SignatureFolder => preferences.Settings.SignatureFolder ?? DefaultSignatureFolder;
     private StampPlacement? signaturePlacement;
 
     private sealed class StampPlacement(uint page, byte[] png, BitmapImage image, Rect bounds)
@@ -35,22 +36,47 @@ public sealed partial class MainWindow
         {
             Directory.CreateDirectory(SignatureFolder);
             string[] files = Directory.GetFiles(SignatureFolder, "*.png").Order().ToArray();
-            var list = new ListView { ItemsSource = files.Select(Path.GetFileNameWithoutExtension).ToArray(), MaxHeight = 240 };
+            var list = new ListView { ItemsSource = files.Select(SignatureName).ToArray(), MaxHeight = 240 };
             var import = new Button { Content = "Import image…" };
             var draw = new Button { Content = "Draw signature…" };
+            var rename = new Button { Content = "Rename…", IsEnabled = false };
+            var delete = new Button { Content = "Delete…", IsEnabled = false };
             var cleanup = new CheckBox { Content = "Remove white background on import" };
-            var content = new StackPanel { Spacing = 8, Children = { list, cleanup, import, draw } };
+            var content = new StackPanel { Spacing = 8, Children = { list, cleanup, import, draw, rename, delete } };
             var dialog = new ContentDialog
             {
                 Title = "Visual Signatures", Content = content, PrimaryButtonText = "Place",
                 CloseButtonText = "Cancel", IsPrimaryButtonEnabled = false
             };
-            list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = list.SelectedIndex >= 0;
+            list.SelectionChanged += (_, _) =>
+                dialog.IsPrimaryButtonEnabled = rename.IsEnabled = delete.IsEnabled = list.SelectedIndex >= 0;
             bool importing = false;
             bool drawing = false;
+            bool renaming = false;
+            bool deleting = false;
             import.Click += (_, _) => { importing = true; dialog.Hide(); };
             draw.Click += (_, _) => { drawing = true; dialog.Hide(); };
+            rename.Click += (_, _) => { renaming = true; dialog.Hide(); };
+            delete.Click += (_, _) => { deleting = true; dialog.Hide(); };
             var choice = await ShowDialogAsync(dialog);
+            if ((renaming || deleting) && list.SelectedIndex >= 0)
+            {
+                string file = files[list.SelectedIndex];
+                if (renaming)
+                {
+                    var name = new TextBox { Header = "Name", Text = SignatureName(file) };
+                    if (await ConfirmAsync("Rename Signature", name, "Rename"))
+                    {
+                        string text = name.Text.Trim();
+                        if (text.Length == 0 || text.Length > 100 || text.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                            throw new InvalidDataException("Enter a signature name of 1–100 characters without filename separators.");
+                        File.Move(file, Path.Combine(Path.GetDirectoryName(file)!, $"{text}-{Guid.NewGuid():N}.png"));
+                    }
+                }
+                else if (await ConfirmAsync("Delete Signature", $"Delete “{SignatureName(file)}” from this library?", "Delete"))
+                    File.Delete(file);
+                return;
+            }
             byte[]? png = null;
             if (importing)
             {
@@ -74,7 +100,14 @@ public sealed partial class MainWindow
         catch (Exception error) { ShowRenderError(ErrorMessage(error)); }
     }
 
-    private static Task SaveSignatureAsync(string name, byte[] png) =>
+    private static string SignatureName(string path)
+    {
+        string name = Path.GetFileNameWithoutExtension(path);
+        int separator = name.LastIndexOf('-');
+        return separator > 0 && Guid.TryParseExact(name[(separator + 1)..], "N", out _) ? name[..separator] : name;
+    }
+
+    private Task SaveSignatureAsync(string name, byte[] png) =>
         File.WriteAllBytesAsync(Path.Combine(SignatureFolder, $"{name}-{Guid.NewGuid():N}.png"), png);
 
     private async Task<byte[]?> DrawSignatureAsync()

@@ -23,6 +23,7 @@
                 <MenuFlyoutItem Text="Password Protect…" Click="OnProtect" />
                 <MenuFlyoutItem Text="Remove Password…" Click="OnUnlock" />
                 <MenuFlyoutItem Text="Repair PDF…" Click="OnRepair" />
+                <MenuFlyoutItem Text="Settings…" Click="OnSettings" />
                 <MenuFlyoutItem x:Name="SaveItem" Text="Save" Click="OnSave">
                     <MenuFlyoutItem.KeyboardAccelerators>
                         <KeyboardAccelerator Key="S" Modifiers="Control" />
@@ -101,7 +102,7 @@
 
         <Grid x:Name="DocumentView" Grid.Row="2" Visibility="Collapsed">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="156" />
+                <ColumnDefinition x:Name="ThumbnailColumn" Width="156" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
@@ -113,7 +114,7 @@
                       ItemClick="OnThumbnailClick" ContainerContentChanging="OnThumbnailContainer">
                 <ListView.ItemTemplate>
                     <DataTemplate>
-                        <StackPanel Margin="4" Spacing="4" Width="110">
+                        <StackPanel Margin="4" Spacing="4">
                             <Image Height="112" Stretch="Uniform" />
                             <TextBlock Text="{Binding Label}" HorizontalAlignment="Center" />
                         </StackPanel>

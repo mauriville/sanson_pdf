@@ -12,7 +12,21 @@ namespace SansonPDF;
 
 public sealed partial class MainWindow
 {
-    private static readonly string[] ImageTypes = [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tiff", ".webp"];
+    private static readonly string[] ImageTypes = [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp"];
+    internal static bool IsToolImage(string path) =>
+        ImageTypes.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
+    internal void ImportImagesOnLoad(string[] paths)
+    {
+        if (Root.IsLoaded) _ = CreatePdfAsync(paths);
+        else Root.Loaded += OnLoaded;
+
+        async void OnLoaded(object sender, RoutedEventArgs args)
+        {
+            Root.Loaded -= OnLoaded;
+            if (!closed) await CreatePdfAsync(paths);
+        }
+    }
     private PdfTool? layoutPreview;
     private ComboBox? appearanceTabs;
     private Action? refreshAppearance;

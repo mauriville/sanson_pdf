@@ -5,6 +5,29 @@ on Windows. The Windows release installer still ships the GPUI app.
 
 ## Native Windows viewer (WinUI 3, x64)
 
+### Install for personal use
+
+After setting up the build prerequisites below, run:
+
+```powershell
+cargo run --locked -p xtask -- windows-install
+```
+
+This builds a self-contained copy under `target\bundle\Sanson PDF` and installs it for the
+current Windows user. Launch **Sanson PDF** from Start or select it in Explorer's **Open with**.
+To set it up on another Windows PC, copy the entire bundle folder there, open PowerShell in
+that folder, and run the command below. The second PC does not need the .NET SDK or Rust.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\register.ps1
+```
+
+Run the same command from a newer bundle to update, with Sanson PDF closed. To remove it,
+pass `-Uninstall` to `register.ps1`. Settings and signatures are kept. To build the portable
+folder without installing it locally, use `cargo run --locked -p xtask -- windows-app`.
+
+### Build and test
+
 Install the Rust MSVC toolchain and Windows SDK listed below, plus the .NET 10 SDK.
 Generate the C# UniFFI bindings and start the unpackaged viewer:
 

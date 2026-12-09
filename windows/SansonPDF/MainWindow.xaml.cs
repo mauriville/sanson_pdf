@@ -72,6 +72,7 @@ public sealed partial class MainWindow : Window
         RefreshRecentMenu();
         UpdateNavigation();
         UpdateEditCommands();
+        ApplyViewerSettings();
     }
 
     internal void PickFilesOnLoad()
@@ -162,8 +163,10 @@ public sealed partial class MainWindow : Window
         var position = preferences.PositionFor(Source!);
         if (position is { Zoom: > 0 } && float.IsFinite(position.Zoom) && position.Page < document.PageCount)
             canvas.GoTo(position.Page, PdfWorkspace.ClampZoom(position.Zoom));
-        else
+        else if (preferences.Settings.FitWidth)
             canvas.Fit(0, fitHeight: false);
+        else
+            canvas.GoTo(0, 1);
         UpdateNavigation();
     }
 
@@ -264,6 +267,37 @@ public sealed partial class MainWindow : Window
         RecentMenu.IsEnabled = RecentMenu.Items.Count != 0;
     }
 
+    internal void ApplyViewerSettings()
+    {
+        highlightFields = preferences.Settings.HighlightFields;
+        HighlightFieldsItem.IsChecked = highlightFields;
+        ThumbnailColumn.Width = new GridLength(preferences.Settings.ThumbnailWidth + 46);
+        pageCanvas?.RefreshOverlays();
+    }
+
+    private async void OnSettings(object sender, RoutedEventArgs args)
+    {
+        var current = preferences.Settings;
+        var zoom = Choice("Default zoom", "Fit Width", "Actual Size");
+        zoom.SelectedIndex = current.FitWidth ? 0 : 1;
+        var highlight = new CheckBox { Content = "Highlight form fields", IsChecked = current.HighlightFields };
+        var thumbnails = Choice("Thumbnail size", "Small", "Medium", "Large");
+        thumbnails.SelectedIndex = current.ThumbnailWidth < 100 ? 0 : current.ThumbnailWidth > 125 ? 2 : 1;
+        var folder = new TextBox { Header = "Signature library folder", Text = current.SignatureFolder ?? "",
+            PlaceholderText = DefaultSignatureFolder };
+        if (!await ConfirmAsync("Settings", Fields(zoom, highlight, thumbnails, folder), "Save") ||
+            !await CommitFormEditsAsync()) return;
+        try
+        {
+            string? location = string.IsNullOrWhiteSpace(folder.Text) ? null : Path.GetFullPath(folder.Text.Trim());
+            if (location is not null) Directory.CreateDirectory(location);
+            preferences.UpdateSettings(new ViewerSettings(zoom.SelectedIndex == 0,
+                highlight.IsChecked == true, 80 + 30 * thumbnails.SelectedIndex, location));
+            ApplyViewerSettings();
+        }
+        catch (Exception error) { ShowRenderError(ErrorMessage(error)); }
+    }
+
     private void OnDragOver(object sender, DragEventArgs args)
     {
         if (args.DataView.Contains(StandardDataFormats.StorageItems))
@@ -315,6 +349,7 @@ public sealed partial class MainWindow : Window
     {
         if (closed || engine is null || document is null) return;
         image.Source = null;
+        image.MaxWidth = preferences.Settings.ThumbnailWidth;
         if (thumbnailRequests.Remove(container, out var previous)) previous.Cancel();
         if (thumbnails.TryGetValue(page, out var cached))
         {

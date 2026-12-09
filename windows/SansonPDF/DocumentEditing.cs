@@ -195,6 +195,11 @@ public sealed partial class MainWindow
         if (!saved) return false;
         Source = path;
         InstallState(state!);
+        if (saveAs)
+        {
+            preferences.Remember(path, new ReadingPosition(currentPage, pageCanvas!.Zoom));
+            app.RefreshRecentMenus();
+        }
         return true;
     }
 

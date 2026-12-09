@@ -18,18 +18,23 @@ public partial class App : Application
         return engine;
     }
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override void OnLaunched(LaunchActivatedEventArgs args) =>
+        OpenPaths(Environment.GetCommandLineArgs().Skip(1).ToArray());
+
+    internal void OpenPaths(string[] paths)
     {
-        var paths = Environment.GetCommandLineArgs().Skip(1).ToArray();
         if (paths.Length == 0)
         {
-            var window = CreateWindow();
+            var window = windows.LastOrDefault() ?? CreateWindow();
+            window.Activate();
             window.PickFilesOnLoad();
             return;
         }
 
-        foreach (string path in paths)
-            Open(path);
+        var images = paths.Where(MainWindow.IsToolImage).ToArray();
+        var pdfs = paths.Where(path => !MainWindow.IsToolImage(path)).ToArray();
+        foreach (string path in pdfs) Open(path);
+        if (images.Length != 0) CreateWindow().ImportImagesOnLoad(images);
     }
 
     internal void Open(string path, MainWindow? origin = null)

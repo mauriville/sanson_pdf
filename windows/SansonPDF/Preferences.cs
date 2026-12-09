@@ -4,6 +4,8 @@ namespace SansonPDF;
 
 internal sealed record ReadingPosition(uint Page, float Zoom);
 internal sealed record RecentDocument(string Path, ReadingPosition Position);
+internal sealed record ViewerSettings(bool FitWidth = true, bool HighlightFields = true,
+    int ThumbnailWidth = 110, string? SignatureFolder = null);
 
 internal sealed class Preferences
 {
@@ -12,6 +14,8 @@ internal sealed class Preferences
         "SansonPDF", "windows-viewer.json");
 
     private readonly List<RecentDocument> documents;
+    private static readonly string SettingsPath = Path.Combine(Path.GetDirectoryName(FilePath)!, "windows-settings.json");
+    public ViewerSettings Settings { get; private set; } = new();
 
     public Preferences()
     {
@@ -23,6 +27,22 @@ internal sealed class Preferences
         {
             documents = [];
         }
+        try
+        {
+            var settings = JsonSerializer.Deserialize<ViewerSettings>(File.ReadAllText(SettingsPath));
+            if (settings is not null)
+                Settings = settings with { ThumbnailWidth = Math.Clamp(settings.ThumbnailWidth, 80, 140) };
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            System.Diagnostics.Debug.WriteLine(error);
+        }
+    }
+
+    public void UpdateSettings(ViewerSettings settings)
+    {
+        WriteJson(SettingsPath, settings);
+        Settings = settings;
     }
 
     public IEnumerable<RecentDocument> Recent => documents.Take(12);
@@ -39,22 +59,24 @@ internal sealed class Preferences
 
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            string temporaryPath = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                File.WriteAllText(temporaryPath, JsonSerializer.Serialize(documents));
-                File.Move(temporaryPath, FilePath, overwrite: true);
-            }
-            finally
-            {
-                File.Delete(temporaryPath);
-            }
+            WriteJson(FilePath, documents);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             System.Diagnostics.Debug.WriteLine(error);
         }
+    }
+
+    private static void WriteJson<T>(string path, T data)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(data));
+            File.Move(temporaryPath, path, overwrite: true);
+        }
+        finally { File.Delete(temporaryPath); }
     }
 
     public static bool SamePath(string left, string right) =>
