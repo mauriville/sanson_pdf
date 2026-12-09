@@ -60,9 +60,12 @@ To build the native SwiftUI app, install XcodeGen (`brew install
 xcodegen`) and run:
 
 ```sh
-cargo run -p xtask -- mac-app
-open "target/apple-app/Build/Products/Debug/Sanson PDF.app"
+make run
+make run PDF="/path/to/a PDF.pdf"
 ```
+
+Launching without a file opens a PDF picker. Use `make test` to run the Rust
+and macOS tests, or `make xcode` to open the generated project.
 
 The Mac app supports thumbnails, zoom, page editing, and form filling with undo and redo.
 Use the thumbnail sidebar to select, reorder, rotate, delete, or extract pages,

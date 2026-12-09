@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 enum SansonApp {
@@ -77,8 +78,37 @@ enum SansonApp {
 }
 
 @MainActor
-private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var openPanel: NSOpenPanel?
+
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }
+
+    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        showOpenPanel()
+        return true
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !hasVisibleWindows else { return true }
+        showOpenPanel()
+        return false
+    }
+
+    private func showOpenPanel() {
+        if let openPanel {
+            openPanel.makeKeyAndOrderFront(nil)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.allowsMultipleSelection = true
+        openPanel = panel
+        panel.begin { [weak self, weak panel] response in
+            self?.openPanel = nil
+            guard response == .OK, let panel else { return }
+            for url in panel.urls { openPDF(at: url) }
+        }
+    }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()

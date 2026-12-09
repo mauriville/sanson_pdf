@@ -4,6 +4,17 @@ import XCTest
 @testable import SansonPDF
 
 final class ViewerTests: XCTestCase {
+    @MainActor
+    func testLaunchWithoutDocumentAndDockReopenShowPDFPicker() throws {
+        let app = NSApplication.shared
+        let delegate = try XCTUnwrap(app.delegate as? AppDelegate)
+        let panel = try XCTUnwrap(app.windows.compactMap { $0 as? NSOpenPanel }.first { $0.isVisible })
+        defer { panel.cancel(nil) }
+        XCTAssertEqual(panel.allowedContentTypes, [.pdf])
+        XCTAssertFalse(delegate.applicationShouldHandleReopen(app, hasVisibleWindows: false))
+        XCTAssertEqual(app.windows.filter { $0 is NSOpenPanel && $0.isVisible }.count, 1)
+    }
+
     func testBitmapUsesBGRAColorOrder() throws {
         let bitmap = PageBitmap(width: 1, height: 1, pixels: Data([10, 20, 240, 255]))
         let image = try XCTUnwrap(makePageImage(bitmap))
