@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Sanson.Core;
 using System.Runtime.InteropServices.WindowsRuntime;
+using Windows.Foundation;
 
 namespace SansonPDF;
 
@@ -19,11 +20,15 @@ internal sealed class PageCanvas : IDisposable
     private readonly Action<string> showError;
     private readonly Dictionary<uint, PageVisual> pages = [];
     private readonly Func<uint, WriteableBitmap?> cachedThumbnail;
+    public Func<uint, FrameworkElement?>? Overlay { get; set; }
+    public Func<uint, FrameworkElement?>? Appearance { get; set; }
 
     private sealed class PageVisual(Border border, Image image)
     {
         public Border Border { get; } = border;
         public Image Image { get; } = image;
+        public Grid Layer => (Grid)Border.Child;
+        public Grid Preview => (Grid)Layer.Children[1];
         public RenderRequest? Request { get; set; }
         public uint Bucket { get; set; }
         public bool HasPageBitmap { get; set; }
@@ -81,8 +86,35 @@ internal sealed class PageCanvas : IDisposable
             Math.Max(0, (frames[page].Top - Gap) * factor), zoom, disableAnimation: true);
     }
 
+    public void GoToField(FormField field)
+    {
+        double top = (frames[field.Id.PageIndex].Top + field.Bounds.Top - Gap) * Zoom;
+        scroller.ChangeView(null, Math.Max(0, top), null, disableAnimation: true);
+    }
+
+    public bool FocusField(FieldId id)
+    {
+        if (!pages.TryGetValue(id.PageIndex, out var visual) || visual.Layer.Children.Count < 3 ||
+            visual.Layer.Children[2] is not Grid overlay) return false;
+        foreach (var layer in overlay.Children.OfType<Canvas>())
+        {
+            var control = layer.Children.OfType<Control>().FirstOrDefault(control => Equals(control.Tag, id));
+            if (control is not null) return control.Focus(FocusState.Keyboard);
+        }
+        return false;
+    }
+
     public void ZoomBy(float multiplier) => ZoomTo(Zoom * multiplier,
         scroller.ViewportWidth / 2, scroller.ViewportHeight / 2);
+
+    public Point VisibleCenter(uint page)
+    {
+        var frame = frames[page];
+        double left = (canvas.Width - frame.Width) / 2;
+        return new Point(
+            Math.Clamp((scroller.HorizontalOffset + scroller.ViewportWidth / 2) / Zoom - left, 0, frame.Width),
+            Math.Clamp((scroller.VerticalOffset + scroller.ViewportHeight / 2) / Zoom - frame.Top, 0, frame.Height));
+    }
 
     public void ZoomTo(float zoom, double anchorX, double anchorY)
     {
@@ -133,6 +165,37 @@ internal sealed class PageCanvas : IDisposable
             visual.Image.Source = bitmap;
     }
 
+    public void RefreshOverlay(uint page)
+    {
+        if (!pages.TryGetValue(page, out var visual)) return;
+        if (visual.Layer.Children.Count > 2) visual.Layer.Children.RemoveAt(2);
+        if (Overlay?.Invoke(page) is { } overlay) visual.Layer.Children.Add(overlay);
+    }
+
+    public void RefreshAppearance()
+    {
+        foreach (var (page, visual) in pages) UpdateAppearance(page, visual);
+    }
+
+    private void UpdateAppearance(uint page, PageVisual visual)
+    {
+        visual.Preview.Children.Clear();
+        if (Appearance?.Invoke(page) is { } preview) visual.Preview.Children.Add(preview);
+    }
+
+    public void RefreshOverlays()
+    {
+        foreach (uint page in pages.Keys) RefreshOverlay(page);
+    }
+
+    public void InvalidatePage(uint page)
+    {
+        if (!pages.TryGetValue(page, out var visual)) return;
+        visual.Request?.Cancel();
+        visual.Bucket = 0;
+        UpdatePage(page, false);
+    }
+
     private double WidthAt(float zoom) => Math.Max(layout.Width(), scroller.ViewportWidth / zoom);
 
     private void SizeCanvas(float zoom)
@@ -146,19 +209,23 @@ internal sealed class PageCanvas : IDisposable
         var frame = frames[page];
         if (!pages.TryGetValue(page, out var visual))
         {
-            var image = new Image { Stretch = Stretch.Fill, Source = cachedThumbnail(page) };
+            var image = new Image { Stretch = Stretch.Fill, Source = cachedThumbnail(page), IsHitTestVisible = false };
+            var layer = new Grid();
+            layer.Children.Add(image);
+            layer.Children.Add(new Grid { IsHitTestVisible = false });
             var border = new Border
             {
-                Child = image,
+                Child = layer,
                 Background = new SolidColorBrush(Microsoft.UI.Colors.White),
                 Width = frame.Width,
-                Height = frame.Height,
-                IsHitTestVisible = false
+                Height = frame.Height
             };
             Canvas.SetTop(border, frame.Top);
             canvas.Children.Add(border);
             visual = new PageVisual(border, image);
             pages.Add(page, visual);
+            RefreshOverlay(page);
+            UpdateAppearance(page, visual);
         }
         Canvas.SetLeft(visual.Border, (canvas.Width - frame.Width) / 2);
         if (intermediate && visual.Bucket != 0) return;

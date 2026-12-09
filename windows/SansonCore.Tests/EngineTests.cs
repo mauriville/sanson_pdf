@@ -78,4 +78,42 @@ public sealed class EngineTests(EngineFixture fixture) : IClassFixture<EngineFix
 
     private static string Fixture(string name) =>
         Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
+
+    [Fact]
+    public async Task EditsFormsAndPagesAndExportsTheUnsavedSession()
+    {
+        var engine = fixture.Engine;
+        string folder = Path.Combine(Path.GetTempPath(), $"Sanson-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            using var session = await engine.OpenSession(Fixture("form-sample.pdf"), null);
+            var original = session.Info();
+            var name = Assert.Single(original.Fields, field => field.Name == "Name");
+            var filled = session.SetField(name.Id, new FieldValue.Text("Sanson Windows"));
+            Assert.True(filled.Document.Dirty);
+            Assert.Equal("Sanson Windows", Assert.Single(filled.Fields, field => field.Id == name.Id).Value);
+            var rotated = session.Apply(new PageEdit.Rotate([0], 90));
+            Assert.Equal(original.Document.PageSizes[0].HeightPt, rotated.Document.PageSizes[0].WidthPt);
+            Assert.Equal(original.Document.PageSizes[0], session.Undo().Document.PageSizes[0]);
+            Assert.Equal(rotated.Document.PageSizes[0], session.Redo().Document.PageSizes[0]);
+            session.Undo();
+
+            string output = Path.Combine(folder, "watermarked.pdf");
+            var watermark = new PdfTool.Watermark("DRAFT", 32, 0.25f, -45);
+            var exported = engine.RunTool(watermark, session, Fixture("form-sample.pdf"), output);
+            Assert.Equal(output, Assert.Single(exported.Paths));
+            Assert.True(session.Info().Document.Dirty);
+            using var exportedSession = await engine.OpenSession(output, null);
+            Assert.Equal("Sanson Windows", Assert.Single(exportedSession.Info().Fields, field => field.Name == "Name").Value);
+
+            string saved = Path.Combine(folder, "saved.pdf");
+            Assert.False(session.Save(saved).Document.Dirty);
+            using var reopened = await engine.OpenSession(saved, null);
+            Assert.Equal("Sanson Windows", Assert.Single(reopened.Info().Fields, field => field.Name == "Name").Value);
+            Assert.Empty(session.FlattenForms().Fields);
+            Assert.NotEmpty(session.Undo().Fields);
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
 }

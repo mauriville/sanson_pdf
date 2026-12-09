@@ -1,7 +1,7 @@
 # Sanson PDF
 
-A native PDF desk with a shared Rust/PDFium core, a SwiftUI app on macOS, and a WinUI 3 viewer
-in development on Windows. The GPUI app remains the Windows editor and release build for now.
+A native PDF desk with a shared Rust/PDFium core, a SwiftUI app on macOS, and a WinUI 3 app
+on Windows. The Windows release installer still ships the GPUI app.
 
 ## Native Windows viewer (WinUI 3, x64)
 
@@ -16,11 +16,21 @@ dotnet run --project windows/SansonPDF -- .\test-files\sample.pdf
 dotnet test windows/SansonCore.Tests
 ```
 
-Omit the PDF argument to launch with an Open dialog. The viewer supports continuous scrolling,
+Omit the PDF argument to launch with an Open dialog. The app supports continuous scrolling,
 thumbnails, password-protected PDFs, drag and drop, Recent files, and per-file page and zoom
 restoration. Use Ctrl+mouse wheel or a pinch gesture to zoom, and Ctrl+G to jump to a page.
 Open `windows/SansonPDF.slnx` in Visual Studio after generating the core, or build it with
 `dotnet build windows/SansonPDF.slnx`.
+
+- The **Page** menu rotates, deletes, extracts and inserts pages. Ctrl- or Shift-click to select
+  thumbnails, then drag them to reorder. **Edit** provides undo and redo. Use Ctrl+S to save or
+  Ctrl+Shift+S to save as. Encrypted PDFs open read-only.
+- Fill forms directly on the page. **Form** offers form highlighting, flattening, and drawing
+  or importing reusable visual signatures. Drag a signature preview to position it, resize it
+  with the corner handle, and press Enter to place it or Escape to cancel.
+- **View → Page Appearance** previews watermark, page numbering, and crop changes. Apply is
+  undoable; Export Copy leaves the document unchanged. **File** offers conversion, password,
+  repair, and standalone tools; **Page** offers splitting.
 
 ## Windows GPUI editor setup
 

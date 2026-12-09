@@ -18,7 +18,7 @@ public sealed partial class MainWindow : Window
     private readonly App app;
     private readonly Preferences preferences;
     private readonly Dictionary<uint, WriteableBitmap> thumbnails = [];
-    private readonly Queue<uint> thumbnailOrder = [];
+    private readonly LinkedList<uint> thumbnailOrder = [];
     private readonly Dictionary<DependencyObject, RenderRequest> thumbnailRequests = [];
     private DocumentSession? session;
     private DocumentInfo? document;
@@ -50,6 +50,7 @@ public sealed partial class MainWindow : Window
         Title = "Sanson PDF";
         SystemBackdrop = new MicaBackdrop();
         Closed += OnClosed;
+        AppWindow.Closing += OnClosing;
         ZoomIn.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = oemPlus, Modifiers = VirtualKeyModifiers.Control });
         ZoomIn.KeyboardAccelerators.Add(new KeyboardAccelerator
         {
@@ -64,8 +65,13 @@ public sealed partial class MainWindow : Window
         };
         Scroller.AddHandler(UIElement.PointerWheelChangedEvent,
             new PointerEventHandler(OnPointerWheel), true);
+        Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnSignatureKey), true);
+        Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnAppearanceKey), true);
+        Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnFormKey), true);
+        Root.KeyDown += OnEditKey;
         RefreshRecentMenu();
         UpdateNavigation();
+        UpdateEditCommands();
     }
 
     internal void PickFilesOnLoad()
@@ -100,7 +106,7 @@ public sealed partial class MainWindow : Window
                         return;
                     }
                     session = opened;
-                    InstallDocument(opened.Info().Document);
+                    InstallState(opened.Info());
                     return;
                 }
                 catch (SansonException.PasswordRequired) when (!closed)
@@ -132,6 +138,8 @@ public sealed partial class MainWindow : Window
         document = info;
         pageCanvas = new PageCanvas(Scroller, Pages, engine!, info,
             page => thumbnails.GetValueOrDefault(page), ShowRenderError);
+        pageCanvas.Overlay = BuildPageOverlay;
+        pageCanvas.Appearance = BuildAppearancePreview;
         Thumbnails.ItemsSource = Enumerable.Range(0, checked((int)info.PageCount))
             .Select(index => new ThumbnailPage((uint)index)).ToArray();
         if (info.Encrypted)
@@ -206,6 +214,9 @@ public sealed partial class MainWindow : Window
 
     private void ShowRenderError(string message)
     {
+        RenderError.Title = "Sanson PDF";
+        RenderError.Severity = InfoBarSeverity.Error;
+        RenderError.ActionButton = null;
         RenderError.Message = message;
         RenderError.IsOpen = true;
     }
@@ -269,7 +280,11 @@ public sealed partial class MainWindow : Window
             var pdfs = files.OfType<StorageFile>()
                 .Where(file => file.FileType.Equals(".pdf", StringComparison.OrdinalIgnoreCase)).ToArray();
             foreach (var file in pdfs) app.Open(file.Path, this);
-            if (pdfs.Length == 0) ShowOpenError("Drop a PDF file to open it.");
+            var images = files.OfType<StorageFile>()
+                .Where(file => ImageTypes.Contains(file.FileType, StringComparer.OrdinalIgnoreCase))
+                .Select(file => file.Path).ToArray();
+            if (images.Length != 0) await CreatePdfAsync(images);
+            if (pdfs.Length == 0 && images.Length == 0) ShowOpenError("Drop a PDF or supported image.");
         }
         catch (Exception error)
         {
@@ -277,7 +292,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnThumbnailContainer(ListViewBase sender, ContainerContentChangingEventArgs args)
+    private void OnThumbnailContainer(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         var container = args.ItemContainer;
         if (thumbnailRequests.Remove(container, out var previous)) previous.Cancel();
@@ -287,16 +302,27 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        image.Source = null;
         if (closed || args.InRecycleQueue || args.Item is not ThumbnailPage item ||
-            engine is null || document is null) return;
-        if (thumbnails.TryGetValue(item.Index, out var cached))
+            engine is null || document is null)
+        {
+            image.Source = null;
+            return;
+        }
+        _ = LoadThumbnailAsync(container, image, item.Index);
+    }
+
+    private async Task LoadThumbnailAsync(DependencyObject container, Image image, uint page)
+    {
+        if (closed || engine is null || document is null) return;
+        image.Source = null;
+        if (thumbnailRequests.Remove(container, out var previous)) previous.Cancel();
+        if (thumbnails.TryGetValue(page, out var cached))
         {
             image.Source = cached;
             return;
         }
 
-        using var request = engine.BeginRender(document.Id, item.Index, new RenderOptions.Thumbnail(192));
+        using var request = engine.BeginRender(document.Id, page, new RenderOptions.Thumbnail(192));
         thumbnailRequests[container] = request;
         try
         {
@@ -306,11 +332,15 @@ public sealed partial class MainWindow : Window
 
             var thumbnail = PageCanvas.CreateBitmap(bitmap);
             image.Source = thumbnail;
-            thumbnails[item.Index] = thumbnail;
-            thumbnailOrder.Enqueue(item.Index);
+            thumbnails[page] = thumbnail;
+            thumbnailOrder.Remove(page);
+            thumbnailOrder.AddLast(page);
             if (thumbnailOrder.Count > 72)
-                thumbnails.Remove(thumbnailOrder.Dequeue());
-            pageCanvas?.UseThumbnail(item.Index, thumbnail);
+            {
+                thumbnails.Remove(thumbnailOrder.First!.Value);
+                thumbnailOrder.RemoveFirst();
+            }
+            pageCanvas?.UseThumbnail(page, thumbnail);
         }
         catch (Exception error)
         {
@@ -329,6 +359,7 @@ public sealed partial class MainWindow : Window
         if (!initializedView || closed) return;
         pageCanvas?.Update(args.IsIntermediate);
         UpdateNavigation(revealThumbnail: !args.IsIntermediate);
+        if (!args.IsIntermediate) FocusPendingField();
     }
 
     private void OnViewportSizeChanged(object sender, SizeChangedEventArgs args)
@@ -348,14 +379,17 @@ public sealed partial class MainWindow : Window
     private void UpdateNavigation(bool revealThumbnail = true)
     {
         uint count = document?.PageCount ?? 0;
+        uint previous = currentPage;
         currentPage = pageCanvas?.CurrentPage ?? 0;
+        if (previous != currentPage && layoutPreview is PdfTool.Crop { Page: not null })
+            refreshAppearance?.Invoke();
         PageIndicator.Label = count == 0 ? "Go to Page" : $"{currentPage + 1} / {count}";
         PageIndicator.IsEnabled = count != 0;
         Previous.IsEnabled = count != 0 && currentPage > 0;
         Next.IsEnabled = count != 0 && currentPage + 1 < count;
-        if (count == 0 || !revealThumbnail || Thumbnails.SelectedIndex == (int)currentPage) return;
-        Thumbnails.SelectedIndex = (int)currentPage;
-        Thumbnails.ScrollIntoView(Thumbnails.SelectedItem);
+        if (count == 0 || !revealThumbnail || Thumbnails.SelectedItems.Count > 0) return;
+        if (Thumbnails.Items[(int)currentPage] is ThumbnailPage item)
+            Thumbnails.ScrollIntoView(item);
     }
 
     private void OnPointerWheel(object sender, PointerRoutedEventArgs args)
@@ -370,7 +404,9 @@ public sealed partial class MainWindow : Window
 
     private void OnThumbnailClick(object sender, ItemClickEventArgs args)
     {
-        if (args.ClickedItem is ThumbnailPage item) pageCanvas?.GoTo(item.Index);
+        if (args.ClickedItem is ThumbnailPage item &&
+            !IsModifierDown(VirtualKey.Control) && !IsModifierDown(VirtualKey.Shift))
+            pageCanvas?.GoTo(item.Index);
     }
 
     private async void OnGoToPage(object sender, RoutedEventArgs args)

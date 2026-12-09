@@ -17,12 +17,46 @@
                     </MenuFlyoutItem.KeyboardAccelerators>
                 </MenuFlyoutItem>
                 <MenuFlyoutSubItem x:Name="RecentMenu" Text="Open Recent" />
+                <MenuFlyoutItem Text="Standalone Tools…" Click="OnStandaloneTools" />
+                <MenuFlyoutItem Text="New from Images…" Click="OnCreatePdf" />
+                <MenuFlyoutItem Text="Export As…" Click="OnExport" />
+                <MenuFlyoutItem Text="Password Protect…" Click="OnProtect" />
+                <MenuFlyoutItem Text="Remove Password…" Click="OnUnlock" />
+                <MenuFlyoutItem Text="Repair PDF…" Click="OnRepair" />
+                <MenuFlyoutItem x:Name="SaveItem" Text="Save" Click="OnSave">
+                    <MenuFlyoutItem.KeyboardAccelerators>
+                        <KeyboardAccelerator Key="S" Modifiers="Control" />
+                    </MenuFlyoutItem.KeyboardAccelerators>
+                </MenuFlyoutItem>
+                <MenuFlyoutItem x:Name="SaveAsItem" Text="Save As…" Click="OnSaveAs">
+                    <MenuFlyoutItem.KeyboardAccelerators>
+                        <KeyboardAccelerator Key="S" Modifiers="Control,Shift" />
+                    </MenuFlyoutItem.KeyboardAccelerators>
+                </MenuFlyoutItem>
+                <MenuFlyoutItem x:Name="RevertItem" Text="Revert to Saved…" Click="OnRevert" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem Text="Close" Click="OnClose">
                     <MenuFlyoutItem.KeyboardAccelerators>
                         <KeyboardAccelerator Key="W" Modifiers="Control" />
                     </MenuFlyoutItem.KeyboardAccelerators>
                 </MenuFlyoutItem>
+            </MenuBarItem>
+            <MenuBarItem x:Name="FormMenu" Title="Form">
+                <ToggleMenuFlyoutItem x:Name="HighlightFieldsItem" Text="Highlight Fields" IsChecked="True" Click="OnHighlightFields" />
+                <MenuFlyoutItem x:Name="FlattenItem" Text="Flatten Form…" Click="OnFlatten" />
+                <MenuFlyoutItem x:Name="SignaturesItem" Text="Signatures…" Click="OnSignatures" />
+            </MenuBarItem>
+            <MenuBarItem Title="Edit">
+                <MenuFlyoutItem x:Name="UndoItem" Text="Undo" Click="OnUndo" />
+                <MenuFlyoutItem x:Name="RedoItem" Text="Redo" Click="OnRedo" />
+            </MenuBarItem>
+            <MenuBarItem x:Name="PageMenu" Title="Page">
+                <MenuFlyoutItem Text="Rotate Left" Click="OnRotateLeft" />
+                <MenuFlyoutItem Text="Rotate Right" Click="OnRotateRight" />
+                <MenuFlyoutItem Text="Delete Pages" Click="OnDeletePages" />
+                <MenuFlyoutItem Text="Extract Pages…" Click="OnExtract" />
+                <MenuFlyoutItem Text="Insert PDF…" Click="OnInsert" />
+                <MenuFlyoutItem Text="Split Document…" Click="OnSplit" />
             </MenuBarItem>
             <MenuBarItem Title="View">
                 <MenuFlyoutItem Text="Actual Size" Click="OnActualSize">
@@ -32,6 +66,11 @@
                 </MenuFlyoutItem>
                 <MenuFlyoutItem Text="Fit Width" Click="OnFitWidth" />
                 <MenuFlyoutItem Text="Fit Page" Click="OnFitPage" />
+                <MenuFlyoutItem Text="Page Appearance" Click="OnPageAppearance">
+                    <MenuFlyoutItem.KeyboardAccelerators>
+                        <KeyboardAccelerator Key="I" Modifiers="Control,Menu" />
+                    </MenuFlyoutItem.KeyboardAccelerators>
+                </MenuFlyoutItem>
                 <MenuFlyoutItem Text="Go to Page…" Click="OnGoToPage">
                     <MenuFlyoutItem.KeyboardAccelerators>
                         <KeyboardAccelerator Key="G" Modifiers="Control" />
@@ -64,8 +103,12 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="156" />
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <ListView x:Name="Thumbnails" SelectionMode="Single" IsItemClickEnabled="True"
+            <ListView x:Name="Thumbnails" SelectionMode="Extended" IsItemClickEnabled="True"
+                      CanDragItems="True" AllowDrop="True" DragItemsStarting="OnDragPages"
+                      DragItemsCompleted="OnDragPagesCompleted"
+                      DragOver="OnPageDragOver" Drop="OnPageDrop"
                       AutomationProperties.Name="Page thumbnails"
                       ItemClick="OnThumbnailClick" ContainerContentChanging="OnThumbnailContainer">
                 <ListView.ItemTemplate>
@@ -83,6 +126,9 @@
                           Background="{ThemeResource LayerFillColorDefaultBrush}"
                           ViewChanged="OnViewChanged" SizeChanged="OnViewportSizeChanged">
                 <Canvas x:Name="Pages" HorizontalAlignment="Left" VerticalAlignment="Top" />
+            </ScrollViewer>
+            <ScrollViewer Grid.Column="2" x:Name="AppearancePane" Width="280" Visibility="Collapsed">
+                <StackPanel x:Name="AppearanceContent" Margin="16" Spacing="8" />
             </ScrollViewer>
         </Grid>
 
