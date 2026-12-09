@@ -898,6 +898,35 @@ fn protection_uses_aes_256_revision_6_and_unlocks_only_with_the_password() {
 }
 
 #[test]
+fn page_numbers_support_both_left_corners() {
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("input.pdf");
+    let output = directory.path().join("output.pdf");
+    write_test_pdf(&input, &[(612, 792)]);
+    for (position, expected_y) in [
+        (PageNumberPosition::TopLeft, 758.0),
+        (PageNumberPosition::BottomLeft, 24.0),
+    ] {
+        let options = PageNumberOptions {
+            position,
+            ..PageNumberOptions::default()
+        };
+        add_page_numbers(&input, &output, &options).unwrap();
+        let pdf = lopdf::Document::load(&output).unwrap();
+        let content = pdf
+            .get_and_decode_page_content(pdf.get_pages()[&1])
+            .unwrap();
+        let matrix = content
+            .operations
+            .iter()
+            .find(|op| op.operator == "Tm")
+            .unwrap();
+        assert_eq!(matrix.operands[4].as_float().unwrap(), 24.0);
+        assert_eq!(matrix.operands[5].as_float().unwrap(), expected_y);
+    }
+}
+
+#[test]
 fn layout_tools_number_watermark_and_crop_rotated_pages() {
     let _pdfium_guard = lock_pdfium();
     let directory = tempfile::tempdir().expect("temporary test directory should be created");

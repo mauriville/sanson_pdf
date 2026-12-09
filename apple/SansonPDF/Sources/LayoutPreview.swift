@@ -1,7 +1,7 @@
 import SansonCore
 import SwiftUI
 
-struct CropDraft {
+struct CropDraft: Equatable {
     var left: Float = 0
     var top: Float = 0
     var right: Float = 0
@@ -26,15 +26,16 @@ struct LayoutPreview: View {
                     .fixedSize()
                     .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
             case let .pageNumbers(format, start, size, margin, position):
-                let top = position == .topRight || position == .topCenter
+                let top = position == .topRight || position == .topCenter || position == .topLeft
                 let right = position == .topRight || position == .bottomRight
+                let left = position == .topLeft || position == .bottomLeft
                 Text(format.replacingOccurrences(of: "{page}", with: "\(UInt64(start) + UInt64(page))")
                     .replacingOccurrences(of: "{total}", with: "\(pageCount)"))
                     .font(.custom("Helvetica", size: max(1, CGFloat(min(500, size)) * scale)))
                     .foregroundStyle(.black)
                     .padding(max(0, CGFloat(margin) * scale))
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
-                           alignment: Alignment(horizontal: right ? .trailing : .center, vertical: top ? .top : .bottom))
+                           alignment: Alignment(horizontal: right ? .trailing : left ? .leading : .center, vertical: top ? .top : .bottom))
             case .crop:
                 CropPreview(model: model, size: proxy.size, scale: scale)
             default:

@@ -25,6 +25,9 @@ struct ViewerView: View {
                             if model.signaturePlacement != nil {
                                 signatureControls
                                     .padding(.bottom, 18)
+                            } else if model.showTools, model.layoutPreview != nil {
+                                appearanceControls
+                                    .padding(.bottom, 18)
                             } else {
                                 controls(count: Int(document.pageCount))
                                     .padding(.bottom, 18)
@@ -48,6 +51,11 @@ struct ViewerView: View {
             try? await Task.sleep(for: .seconds(12))
             if !Task.isCancelled { model.showToolResult = false }
         }
+        .task(id: model.appearanceApplied) {
+            guard model.appearanceApplied else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { model.appearanceApplied = false }
+        }
         .toolbar {
             if let document = model.info {
                 ToolbarItemGroup(placement: .automatic) {
@@ -56,27 +64,25 @@ struct ViewerView: View {
                     }
                     .help("Signatures")
                     .disabled(!model.canEdit)
-                    Button {
-                        model.apply(.rotate(pages: model.selectedPages, degrees: -90))
+                    Menu {
+                        Button("Rotate Left", systemImage: "rotate.left") {
+                            model.apply(.rotate(pages: model.selectedPages, degrees: -90))
+                        }
+                        Button("Rotate Right", systemImage: "rotate.right") {
+                            model.apply(.rotate(pages: model.selectedPages, degrees: 90))
+                        }
+                        Divider()
+                        Button("Insert PDF…", systemImage: "doc.badge.plus") {
+                            model.presentInsert(in: model.canvas?.window)
+                        }
+                        Button("Delete Pages", systemImage: "trash", role: .destructive) {
+                            model.apply(.delete(pages: model.selectedPages))
+                        }.disabled(!model.canDelete)
                     } label: {
-                        Label("Rotate Left", systemImage: "rotate.left")
+                        Label("Page Actions", systemImage: "rectangle.on.rectangle")
                     }
-                    .help("Rotate Left")
+                    .help("Rotate, insert, or delete pages")
                     .disabled(!model.canEdit)
-                    Button {
-                        model.presentInsert(in: model.canvas?.window)
-                    } label: {
-                        Label("Insert PDF", systemImage: "doc.badge.plus")
-                    }
-                    .help("Insert PDF")
-                    .disabled(!model.canEdit)
-                    Button(role: .destructive) {
-                        model.apply(.delete(pages: model.selectedPages))
-                    } label: {
-                        Label("Delete Pages", systemImage: "trash")
-                    }
-                    .help("Delete Pages")
-                    .disabled(!model.canDelete)
                     if document.encrypted {
                         Button { model.toolSheet = .unlock } label: {
                             Label("Remove Password", systemImage: "lock")
@@ -85,15 +91,15 @@ struct ViewerView: View {
                     if model.busy || model.saving { ProgressView().controlSize(.small).accessibilityLabel("Working on PDF") }
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button(action: openDocument) { Label("Open PDF", systemImage: "folder") }
-                    .help("Open PDF")
+            #if compiler(>=6.4)
+            if #available(macOS 26.1, *) {
+                appearanceToolbarItem.visibilityPriority(.high)
+            } else {
+                appearanceToolbarItem
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button { model.showTools.toggle() } label: { Label("Page Appearance", systemImage: "slider.horizontal.3") }
-                    .help("Page Appearance")
-                    .disabled(model.info?.encrypted != false)
-            }
+            #else
+            appearanceToolbarItem
+            #endif
         }
         .sheet(isPresented: $model.showSignatures) {
             SignatureLibrary(onChoose: model.beginSignature)
@@ -137,6 +143,15 @@ struct ViewerView: View {
         }
     }
 
+    private var appearanceToolbarItem: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Toggle(isOn: $model.showTools) { Label("Page Appearance", systemImage: "sidebar.trailing") }
+                .toggleStyle(.button)
+                .help("Page Appearance (⌥⌘I)")
+                .disabled(model.info?.encrypted != false)
+        }
+    }
+
     @ViewBuilder private var toolNotification: some View {
         if model.toolRunning {
             ProgressView("Exporting…").controlSize(.small)
@@ -166,7 +181,22 @@ struct ViewerView: View {
             }
             .padding(12).frame(maxWidth: 350, alignment: .leading)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        } else if model.appearanceApplied {
+            Label("Applied — ⌘Z to undo", systemImage: "checkmark.circle")
+                .padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
         }
+    }
+
+    private var appearanceControls: some View {
+        let contents = HStack(spacing: 12) {
+            Label("Previewing \(model.appearanceTab.rawValue.lowercased())", systemImage: "eye")
+                .lineLimit(1)
+            Button("Cancel") { model.showTools = false }.keyboardShortcut(.cancelAction)
+            Button("Apply", action: model.applyAppearancePreview)
+                .disabled(!model.canApplyAppearance)
+        }
+        .padding(.vertical, 8).padding(.horizontal, 12)
+        return floatingPill(contents)
     }
 
     private var signatureControls: some View {
@@ -177,13 +207,18 @@ struct ViewerView: View {
         }
         .padding(8)
         .padding(.horizontal, 8)
+        return floatingPill(buttons)
+    }
+
+    @ViewBuilder private func floatingPill<Content: View>(_ content: Content) -> some View {
         if #available(macOS 26, *), !reduceTransparency {
-            return AnyView(buttons.glassEffect(.regular.interactive(), in: .capsule))
+            content.glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            content.background {
+                if reduceTransparency { Capsule().fill(Color(nsColor: .windowBackgroundColor)) }
+                else { Capsule().fill(.regularMaterial) }
+            }
         }
-        return AnyView(buttons.background {
-            if reduceTransparency { Capsule().fill(Color(nsColor: .windowBackgroundColor)) }
-            else { Capsule().fill(.regularMaterial) }
-        })
     }
 
     private var validPage: Int? {

@@ -24,12 +24,15 @@ final class SansonDocument: NSDocument {
         viewer.sessionChanged = { [weak self] session in
             self?.writeState.withLock { $0.session = session }
         }
-        viewer.didChange = { [weak self] dirty in
+        let window = ViewerWindow(model: viewer)
+        viewer.didChange = { [weak self, weak window] dirty in
+            if let count = window?.model.info?.pageCount {
+                window?.subtitle = count == 1 ? "1 page" : "\(count) pages"
+            }
             guard let self, dirty != isDocumentEdited else { return }
             updateChangeCount(dirty ? .changeDone : .changeCleared)
         }
         undoManager = SessionUndoManager(model: viewer)
-        let window = ViewerWindow(model: viewer)
         addWindowController(NSWindowController(window: window))
         viewer.open()
     }

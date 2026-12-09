@@ -17,6 +17,8 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PageNumberPosition {
+    BottomLeft,
+    TopLeft,
     BottomCenter,
     BottomRight,
     TopCenter,
@@ -114,6 +116,7 @@ pub fn add_page_numbers_from(
         let (display_width, display_height) = visible_dimensions(crop, rotation);
         let text_width = approximate_text_width(&text, options.font_size);
         let left = match options.position {
+            PageNumberPosition::BottomLeft | PageNumberPosition::TopLeft => options.margin,
             PageNumberPosition::BottomCenter | PageNumberPosition::TopCenter => {
                 (display_width - text_width) / 2.0
             }
@@ -122,10 +125,14 @@ pub fn add_page_numbers_from(
             }
         };
         let top = match options.position {
-            PageNumberPosition::BottomCenter | PageNumberPosition::BottomRight => {
+            PageNumberPosition::BottomLeft
+            | PageNumberPosition::BottomCenter
+            | PageNumberPosition::BottomRight => {
                 display_height - options.margin - options.font_size
             }
-            PageNumberPosition::TopCenter | PageNumberPosition::TopRight => options.margin,
+            PageNumberPosition::TopLeft
+            | PageNumberPosition::TopCenter
+            | PageNumberPosition::TopRight => options.margin,
         };
         let visible = UiRect {
             left,

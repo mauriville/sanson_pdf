@@ -72,6 +72,7 @@ local library. Drag the preview or its bottom-right handle, then press Return
 to place it or Escape to cancel. Placement is undoable.
 Open **View → Page Appearance** (⌥⌘I) to preview and apply crop, page numbers,
 or a watermark. Apply is undoable, and Export Copy leaves the open document unchanged.
+Use ⌘1, ⌘2, and ⌘3 to switch between the Watermark, Numbers, and Crop tabs.
 Find format conversion, passwords, and repair in **File** and splitting in **Page**.
 Exports include any unsaved document edits. **Sanson PDF → Settings…** controls zoom defaults,
 form highlights, thumbnail size, and the signature library folder.

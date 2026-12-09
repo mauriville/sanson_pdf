@@ -12,6 +12,8 @@ use crate::{DocumentSession, PdfEngine, SansonError};
 
 #[derive(uniffi::Enum)]
 pub enum NumberPosition {
+    BottomLeft,
+    TopLeft,
     BottomRight,
     BottomCenter,
     TopRight,
@@ -97,6 +99,8 @@ impl PdfTool {
                 position,
             } => {
                 let position = match position {
+                    NumberPosition::BottomLeft => pdf::PageNumberPosition::BottomLeft,
+                    NumberPosition::TopLeft => pdf::PageNumberPosition::TopLeft,
                     NumberPosition::BottomRight => pdf::PageNumberPosition::BottomRight,
                     NumberPosition::BottomCenter => pdf::PageNumberPosition::BottomCenter,
                     NumberPosition::TopRight => pdf::PageNumberPosition::TopRight,

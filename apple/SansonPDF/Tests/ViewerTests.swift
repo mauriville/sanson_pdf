@@ -5,6 +5,43 @@ import XCTest
 
 final class ViewerTests: XCTestCase {
     @MainActor
+    func testAppearanceTabShortcutsAndApplyAction() async throws {
+        let model = ViewerModel(source: fixture(named: "sample.pdf"))
+        model.open()
+        defer { model.close() }
+        try await waitForOpen(model)
+        let window = ViewerWindow(model: model)
+        let cases: [(ToolsInspector.Tool, UInt16, PdfTool, String)] = [
+            (.watermark, 18, .watermark(text: "COPY", fontSize: 48, opacity: 0.4, angle: -45), "Add Watermark"),
+            (.numbers, 19, .pageNumbers(format: "{page}", start: 1, fontSize: 12, margin: 24, position: .topLeft), "Add Page Numbers"),
+            (.crop, 20, .crop(left: 10, top: 10, right: 10, bottom: 10, page: 0), "Crop Pages"),
+        ]
+        for (index, item) in cases.enumerated() {
+            model.showTools = true
+            let number = String(index + 1)
+            let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: number, charactersIgnoringModifiers: number,
+                isARepeat: false, keyCode: item.1))
+            window.sendEvent(key)
+            XCTAssertEqual(model.appearanceTab, item.0)
+            // Both the inspector footer and the canvas capsule use this action.
+            model.layoutPreview = item.2
+            model.canApplyAppearance = true
+            model.appearanceApplied = false
+            model.applyAppearancePreview()
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !model.appearanceApplied && model.actionError == nil && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertNil(model.actionError)
+            XCTAssertTrue(model.appearanceApplied)
+            XCTAssertFalse(model.showTools)
+            XCTAssertEqual(model.state?.undoLabel, item.3)
+        }
+    }
+
+    @MainActor
     func testAppearanceToolsApplyUndoAndSave() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

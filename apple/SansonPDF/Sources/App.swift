@@ -242,12 +242,27 @@ final class ViewerWindow: NSWindow {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, model.showTools, attachedSheet == nil,
+           event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+           let key = event.charactersIgnoringModifiers, selectAppearanceTab(key) {
+            return
+        }
         if event.type == .keyDown, event.keyCode == 48,
            event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
            model.canvas?.moveFieldFocus(backwards: event.modifierFlags.contains(.shift)) == true {
             return
         }
         super.sendEvent(event)
+    }
+
+    private func selectAppearanceTab(_ key: String) -> Bool {
+        switch key {
+        case "1": model.appearanceTab = .watermark
+        case "2": model.appearanceTab = .numbers
+        case "3": model.appearanceTab = .crop
+        default: return false
+        }
+        return true
     }
     @objc func rotateLeft(_ sender: Any?) { model.apply(.rotate(pages: model.selectedPages, degrees: -90)) }
     @objc func rotateRight(_ sender: Any?) { model.apply(.rotate(pages: model.selectedPages, degrees: 90)) }

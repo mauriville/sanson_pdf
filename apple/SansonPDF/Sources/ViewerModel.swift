@@ -33,6 +33,9 @@ final class ViewerModel {
     var importedImages: [URL] = []
     var splitAfter: Int?
     var layoutPreview: PdfTool?
+    var appearanceTab: ToolsInspector.Tool = .watermark
+    var canApplyAppearance = false
+    var appearanceApplied = false
     var cropDraft: CropDraft = .init()
     private(set) var toolRunning = false
     private(set) var toolError: String?
@@ -108,7 +111,7 @@ final class ViewerModel {
                     zoom = clampZoom(zoom: Float(scale))
                     restoresPosition = true
                 }
-                state = session.info()
+                install(session.info())
             } catch SansonError.PasswordRequired {
                 guard !Task.isCancelled else { return }
                 passwordRequired = true
@@ -235,8 +238,17 @@ final class ViewerModel {
     func applyLayoutTool(_ tool: PdfTool) {
         Task {
             guard await settleFormEdits(), canEdit, let session else { return }
-            run { try session.applyLayoutTool(tool: tool) }
+            appearanceApplied = false
+            run(onSuccess: { [weak self] in
+                self?.showTools = false
+                self?.appearanceApplied = true
+            }) { try session.applyLayoutTool(tool: tool) }
         }
+    }
+
+    func applyAppearancePreview() {
+        guard showTools, canApplyAppearance, let layoutPreview else { return }
+        applyLayoutTool(layoutPreview)
     }
 
     func beginSignature(_ signature: SavedSignature) {
@@ -339,7 +351,7 @@ final class ViewerModel {
         return true
     }
 
-    private func run(_ edit: @escaping @Sendable () throws -> SessionInfo?) {
+    private func run(onSuccess: (() -> Void)? = nil, _ edit: @escaping @Sendable () throws -> SessionInfo?) {
         busy = true
         let work = Task.detached(operation: edit)
         editTask = Task {
@@ -351,6 +363,7 @@ final class ViewerModel {
                 if let changed = try await work.value, session != nil {
                     install(changed)
                 }
+                if session != nil { onSuccess?() }
             } catch {
                 if session != nil { actionError = Self.message(for: error) }
             }
