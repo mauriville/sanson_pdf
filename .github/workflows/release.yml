@@ -48,18 +48,8 @@ jobs:
       - name: Install UniFFI C# generator
         shell: pwsh
         run: cargo install uniffi-bindgen-cs --locked --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag 'v0.12.1+v0.32.2'
-      - name: Build native WinUI app
-        run: cargo run --locked -p xtask -- windows-app
-      - name: Create portable ZIP
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $bundle = Join-Path $PWD "target/bundle/Sanson PDF"
-          if (!(Test-Path $bundle)) { throw "WinUI bundle was not created: $bundle" }
-          $version = (Select-String -Path Cargo.toml -Pattern '^\s*version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
-          $archive = Join-Path $PWD "target/bundle/Sanson-PDF-$version-win-x64.zip"
-          if (Test-Path $archive) { Remove-Item -LiteralPath $archive -Force }
-          Compress-Archive -Path (Join-Path $bundle "*") -DestinationPath $archive -CompressionLevel Optimal
+      - name: Build native WinUI app and portable ZIP
+        run: cargo run --locked -p xtask -- windows-release
       - uses: actions/upload-artifact@v4
         with:
           name: sanson-pdf-windows-x64

@@ -130,8 +130,9 @@ The Windows icon is embedded in the executable at build time. The macOS bundle i
 
 ## Release bundles
 
-Ready-to-install macOS builds and instructions are in [`releases/`](releases/).
-Use `make release` to build and stage a new DMG and checksum there with Git LFS.
+macOS and Windows downloads and instructions are in [`releases/`](releases/).
+On macOS, use `make release` to stage a DMG and checksum there for Git LFS.
+On Windows, use `cargo run --locked -p xtask -- release` to stage the x64 ZIP and checksum.
 
 For local use on macOS, build the universal Release app and ad-hoc signed DMG:
 
@@ -144,8 +145,9 @@ The DMG is `target/bundle/Sanson-PDF-<version>-mac-universal.dmg`. It contains t
 SwiftUI app for Apple Silicon and Intel, bundled PDFium, and an Applications shortcut. It is
 ad-hoc signed and is not notarized, so downloaded copies will require Gatekeeper approval.
 
-On Windows, the build steps above create the native WinUI app; run
-`cargo run --locked -p xtask -- windows-install` to install it for the current user.
+On Windows, run `cargo run --locked -p xtask -- windows-release` to build
+`target/bundle/Sanson-PDF-<version>-win-x64.zip`. To build and install the native WinUI app
+for the current user, run `cargo run --locked -p xtask -- windows-install`.
 
 The workflow uploads the native Mac DMG and a Windows x64 ZIP containing the self-contained
 WinUI app plus its per-user `register.ps1` installer. Artifacts are available from the Actions

@@ -1,35 +1,24 @@
 mod bundle;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod release;
 
 use std::{env, error::Error, fmt::Write as _, fs, path::Path, process::Command};
 
 fn main() -> Result<(), Box<dyn Error>> {
     match env::args().nth(1).as_deref() {
+        #[cfg(windows)]
+        Some(command) if command == "release" => build_windows(command)?,
         Some("icons") => {
             generate_icons()?;
             println!("Generated Windows and macOS icons in assets/app-icon/");
         }
-        Some(command @ ("windows-core" | "windows-app" | "windows-install")) => {
-            if !cfg!(windows) {
-                return Err(format!("{command} must run on Windows").into());
-            }
-            let script_name = if command == "windows-core" {
-                "build-windows-core.ps1"
-            } else {
-                "build-windows-app.ps1"
-            };
-            let script = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../scripts")
-                .join(script_name);
-            let status = Command::new("powershell.exe")
-                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-                .arg(script)
-                .args((command == "windows-install").then_some("-Install"))
-                .status()?;
-            if !status.success() {
-                return Err(format!("{command} failed: {status}").into());
-            }
+        Some(
+            command @ ("windows-core" | "windows-app" | "windows-install" | "windows-release"),
+        ) => {
+            #[cfg(windows)]
+            build_windows(command)?;
+            #[cfg(not(windows))]
+            return Err(format!("{command} must run on Windows").into());
         }
         Some(command @ ("apple" | "mac-app" | "mac-release" | "bundle-mac" | "release")) => {
             if !cfg!(target_os = "macos") {
@@ -106,10 +95,54 @@ fn main() -> Result<(), Box<dyn Error>> {
             eprintln!("Usage: cargo run -p xtask -- windows-core");
             eprintln!("Usage: cargo run -p xtask -- windows-app");
             eprintln!("Usage: cargo run -p xtask -- windows-install");
+            eprintln!("Usage: cargo run -p xtask -- windows-release");
             eprintln!("Usage: cargo run -p xtask -- apple");
             eprintln!("Usage: cargo run -p xtask -- mac-app");
             eprintln!("Usage: cargo run -p xtask -- gen-form-fixture");
         }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn build_windows(command: &str) -> Result<(), Box<dyn Error>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    fs::create_dir_all(root.join("target"))?;
+    let build_lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join("target/windows-build.lock"))?;
+    build_lock.lock()?;
+    if command == "release" {
+        release::preflight(&root)?;
+    }
+
+    let script = if command == "windows-core" {
+        "build-windows-core.ps1"
+    } else {
+        "build-windows-app.ps1"
+    };
+    let mut build = Command::new("powershell.exe");
+    build
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(root.join("scripts").join(script));
+    if command != "windows-core" {
+        build.args(["-Version", env!("CARGO_PKG_VERSION")]);
+    }
+    if command == "windows-install" {
+        build.arg("-Install");
+    }
+    if matches!(command, "windows-release" | "release") {
+        build.arg("-ArchiveName").arg(release::artifact_name());
+    }
+    let status = build.status()?;
+    if !status.success() {
+        return Err(format!("{command} failed: {status}").into());
+    }
+    if command == "release" {
+        release::stage(&root)?;
     }
     Ok(())
 }
