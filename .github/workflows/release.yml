@@ -56,3 +56,46 @@ jobs:
           path: target/bundle/Sanson-PDF-*-win-x64.zip
           if-no-files-found: error
           retention-days: 30
+
+  publish:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sanson-pdf-*
+          path: bundles
+          merge-multiple: true
+      - name: Publish bundles and checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        working-directory: bundles
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mac="Sanson-PDF-$version-mac-universal.dmg"
+          win="Sanson-PDF-$version-win-x64.zip"
+          mac_latest="Sanson-PDF-mac-universal.dmg"
+          win_latest="Sanson-PDF-win-x64.zip"
+
+          if [[ ! -f "$mac" || ! -f "$win" ]]; then
+            echo "::error::The tag must match the workspace version used to build both bundles."
+            exit 1
+          fi
+
+          sha256sum "$mac" > "$mac.sha256"
+          sha256sum "$win" > "$win.sha256"
+          cp "$mac" "$mac_latest"
+          cp "$win" "$win_latest"
+
+          release_flags=()
+          if [[ "${version%%+*}" == *-* ]]; then
+            release_flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            "${release_flags[@]}" "$mac" "$mac.sha256" "$win" "$win.sha256" "$mac_latest" "$win_latest"

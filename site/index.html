@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Sanson PDF is an open-source desktop app for reading, editing, and signing PDFs on Windows and macOS.">
+  <title>Sanson PDF — A native PDF editor for Windows and macOS</title>
+  <link rel="icon" href="sanson.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="platform.js" defer></script>
+</head>
+<body>
+  <header class="wrap topbar">
+    <a class="brand" href="./"><img src="sanson.svg" width="36" height="36" alt=""> Sanson PDF</a>
+    <nav aria-label="Main navigation">
+      <a href="#features">Features</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/mauriville/sanson_pdf">GitHub</a>
+    </nav>
+  </header>
+  <main>
+    <section class="wrap hero" aria-labelledby="hero-title">
+      <p class="eyebrow">Open source · Windows &amp; macOS</p>
+      <h1 id="hero-title">Make PDFs work for you.</h1>
+      <p class="intro">Read, edit, and sign PDFs with a native desktop app. Fill forms, reorder pages, and prepare documents right on your computer.</p>
+      <div class="downloads">
+        <a class="button" id="windows-download" href="https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-win-x64.zip">Download for Windows <span>x64 · ZIP</span></a>
+        <a class="button" id="mac-download" href="https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-mac-universal.dmg">Download for macOS <span>Universal · DMG</span></a>
+      </div>
+      <p class="download-links"><a href="https://github.com/mauriville/sanson_pdf/releases">Release notes and checksums</a> <span aria-hidden="true">·</span>
+        <a href="https://github.com/mauriville/sanson_pdf/tree/main/releases">Repository downloads</a></p>
+      <figure>
+        <img class="screenshot" src="windows-m0.png" width="1549" height="1007" alt="Sanson PDF on Windows showing a PDF page, a thumbnail sidebar, and a floating zoom toolbar">
+        <figcaption>Sanson PDF on Windows</figcaption>
+      </figure>
+    </section>
+    <section class="wrap section" id="features" aria-labelledby="features-title">
+      <p class="eyebrow">What you can do</p>
+      <h2 id="features-title">The PDF tools you reach for most.</h2>
+      <div class="cards">
+        <article><h3>Read and organize</h3><p>Browse thumbnails, zoom in, and rotate, reorder, extract, merge, or split pages.</p></article>
+        <article><h3>Fill and sign</h3><p>Fill PDF forms and place reusable visual signatures drawn in the app or imported from an image.</p></article>
+        <article><h3>Prepare and protect</h3><p>Crop pages, add watermarks and page numbers, turn images into PDFs, or password-protect a document.</p></article>
+      </div>
+    </section>
+    <section class="wrap section" id="install" aria-labelledby="install-title">
+      <p class="eyebrow">Getting started</p>
+      <h2 id="install-title">Install Sanson PDF.</h2>
+      <div class="cards install">
+        <article>
+          <h3>Windows x64</h3>
+          <p>Extract the entire ZIP and run <code>sanson-pdf.exe</code>. Windows may show a SmartScreen prompt because the app is unsigned.</p>
+          <p>For a Start menu shortcut and <strong>Open with</strong> entry, run this from the extracted folder in PowerShell:</p>
+          <pre><code>powershell -NoProfile -ExecutionPolicy Bypass -File .\register.ps1</code></pre>
+        </article>
+        <article>
+          <h3>macOS 14 or later</h3>
+          <p>The universal DMG supports Apple Silicon and Intel. Open it and drag Sanson PDF into Applications.</p>
+          <p>The app is ad-hoc signed and is not notarized. If macOS blocks it, open <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>.</p>
+        </article>
+      </div>
+      <details>
+        <summary>Verify your download</summary>
+        <p>Open the <a href="https://github.com/mauriville/sanson_pdf/releases/latest">latest GitHub Release</a> and download the <code>.sha256</code> file for your platform. Compare its first field with the hash printed below. Letter case does not matter.</p>
+        <p><strong>Windows (PowerShell):</strong> <code>Get-FileHash .\Sanson-PDF-win-x64.zip</code></p>
+        <p><strong>macOS (Terminal):</strong> <code>shasum -a 256 Sanson-PDF-mac-universal.dmg</code></p>
+      </details>
+    </section>
+  </main>
+  <footer class="wrap footer">
+    <span>Sanson PDF · MIT license</span>
+    <a href="https://github.com/mauriville/sanson_pdf">Source code on GitHub</a>
+  </footer>
+</body>
+</html>

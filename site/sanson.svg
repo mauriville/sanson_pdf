@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#242830" flood-opacity=".12"/>
+    </filter>
+    <g id="poodle" stroke="#272b31" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M177 166c-18-19-33-43-48-70-9-17-18-33-30-35-11-2-18 7-15 19 3 13 18 22 31 32 20 15 33 34 49 54 13 16 25 28 37 18z" fill="#f5f2ed"/>
+      <path d="M177 166c-18-19-33-43-48-70-9-17-18-33-30-35-11-2-18 7-15 19 3 13 18 22 31 32 20 15 33 34 49 54 13 16 25 28 37 18z" fill="#f5f2ed" transform="translate(512 0) scale(-1 1)"/>
+      <path d="M95 69c4 12 14 20 27 26" fill="none" stroke="#a6a29b" stroke-width="7"/>
+      <path d="M95 69c4 12 14 20 27 26" fill="none" stroke="#a6a29b" stroke-width="7" transform="translate(512 0) scale(-1 1)"/>
+      <path d="M256 74c-17-20-45-15-58 6-25-8-49 11-46 37-26 6-38 32-23 55-23 18-18 45 4 60-14 24-1 48 23 54-6 23 16 43 40 37 11 26 39 31 60 13 21 18 49 13 60-13 24 6 46-14 40-37 24-6 37-30 23-54 22-15 27-42 4-60 15-23 3-49-23-55 3-26-21-45-46-37-13-21-41-26-58-6z" fill="#fffefa"/>
+      <ellipse cx="256" cy="261" rx="47" ry="30" fill="#f5f2ed" stroke="none"/>
+      <ellipse cx="207" cy="207" rx="11" ry="14" fill="#272b31" stroke="none"/>
+      <ellipse cx="305" cy="207" rx="11" ry="14" fill="#272b31" stroke="none"/>
+      <circle cx="204" cy="202" r="3.5" fill="#fffefa" stroke="none"/>
+      <circle cx="302" cy="202" r="3.5" fill="#fffefa" stroke="none"/>
+      <path d="M256 239c-12 0-18 8-13 17 4 6 10 9 13 9s9-3 13-9c5-9-1-17-13-17z" fill="#272b31" stroke="none"/>
+      <path d="M256 264v13m0 0c-7 8-16 8-22 2m22-2c7 8 16 8 22 2" fill="none" stroke-width="9"/>
+    </g>
+    <g id="document" stroke="#272b31" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M24 12h144l66 66v230H24z" fill="#fff"/>
+      <path d="M168 12v66h66z" fill="#3b82d0"/>
+      <path d="M168 12v66h66M58 140h138M58 184h138M58 228h96" fill="none"/>
+    </g>
+  </defs>
+
+  <rect x="22" y="22" width="980" height="980" rx="246" fill="#fffefa" stroke="#eeece6" stroke-width="10" filter="url(#shadow)"/>
+  <use href="#poodle" transform="translate(0 85) scale(2)"/>
+  <use href="#document" transform="translate(698 690) scale(.76)"/>
+</svg>

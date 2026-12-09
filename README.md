@@ -150,9 +150,11 @@ On Windows, run `cargo run --locked -p xtask -- windows-release` to build
 for the current user, run `cargo run --locked -p xtask -- windows-install`.
 
 The workflow uploads the native Mac DMG and a Windows x64 ZIP containing the self-contained
-WinUI app plus its per-user `register.ps1` installer. Artifacts are available from the Actions
-run; the workflow does not create a GitHub Release. Neither platform artifact is currently
-code-signed for public distribution.
+WinUI app plus its per-user `register.ps1` installer. Pushing a `v<version>` tag that matches
+the workspace version also publishes both bundles and their SHA-256 checksums to
+[GitHub Releases](https://github.com/mauriville/sanson_pdf/releases). The
+[website](https://sansonpdf.mauriciovillegas.com) links to the latest stable release.
+Neither platform artifact is currently code-signed for public distribution.
 
 ## Development checks
 
