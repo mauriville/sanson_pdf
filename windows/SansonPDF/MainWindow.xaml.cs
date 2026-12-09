@@ -42,21 +42,16 @@ public sealed partial class MainWindow : Window
 
     internal MainWindow(App app, Preferences preferences)
     {
-        const VirtualKey oemPlus = (VirtualKey)0xBB;
-        const VirtualKey oemMinus = (VirtualKey)0xBD;
         this.app = app;
         this.preferences = preferences;
         InitializeComponent();
         Title = "Sanson PDF";
         SystemBackdrop = new MicaBackdrop();
+        Root.Loaded += (_, _) => { ApplyChromeTheme(); Root.ActualThemeChanged += (_, _) => ApplyChromeTheme(); };
         Closed += OnClosed;
         AppWindow.Closing += OnClosing;
-        ZoomIn.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = oemPlus, Modifiers = VirtualKeyModifiers.Control });
-        ZoomIn.KeyboardAccelerators.Add(new KeyboardAccelerator
-        {
-            Key = oemPlus, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift
-        });
-        ZoomOut.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = oemMinus, Modifiers = VirtualKeyModifiers.Control });
+        ZoomIn.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = VirtualKey.Add, Modifiers = VirtualKeyModifiers.Control });
+        ZoomOut.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = VirtualKey.Subtract, Modifiers = VirtualKeyModifiers.Control });
         Root.Loaded += (_, _) =>
         {
             xamlRoot = Root.XamlRoot;
@@ -66,9 +61,11 @@ public sealed partial class MainWindow : Window
         Scroller.AddHandler(UIElement.PointerWheelChangedEvent,
             new PointerEventHandler(OnPointerWheel), true);
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnSignatureKey), true);
+        Root.KeyDown += OnCancelAppearanceKey;
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnAppearanceKey), true);
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnFormKey), true);
         Root.KeyDown += OnEditKey;
+        Root.KeyDown += OnZoomKey;
         RefreshRecentMenu();
         UpdateNavigation();
         UpdateEditCommands();
@@ -91,6 +88,7 @@ public sealed partial class MainWindow : Window
     {
         Source = path;
         Title = $"{Path.GetFileName(path)} — Sanson PDF";
+        ChromeTitle.Text = Path.GetFileName(path);
         try
         {
             SetLoading(true);
@@ -213,13 +211,16 @@ public sealed partial class MainWindow : Window
         Status.Text = message;
         Source = null;
         Title = "Sanson PDF";
+        ChromeTitle.Text = Title;
     }
 
     private void ShowRenderError(string message)
     {
+        noticeVersion++;
         RenderError.Title = "Sanson PDF";
         RenderError.Severity = InfoBarSeverity.Error;
         RenderError.ActionButton = null;
+        RenderError.Content = null;
         RenderError.Message = message;
         RenderError.IsOpen = true;
     }
@@ -227,6 +228,7 @@ public sealed partial class MainWindow : Window
     private void SetLoading(bool loading)
     {
         Progress.IsActive = loading;
+        UpdateToolbar();
         Progress.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
         if (loading) Status.Text = $"Opening {Path.GetFileName(Source)}…";
     }
@@ -418,10 +420,21 @@ public sealed partial class MainWindow : Window
         currentPage = pageCanvas?.CurrentPage ?? 0;
         if (previous != currentPage && layoutPreview is PdfTool.Crop { Page: not null })
             refreshAppearance?.Invoke();
-        PageIndicator.Label = count == 0 ? "Go to Page" : $"{currentPage + 1} / {count}";
+        string label = count == 0 ? "Go to Page" : $"{currentPage + 1} / {count}";
+        if (!Equals(PageIndicator.Content, label))
+        {
+            PageIndicator.Content = label;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PageIndicator, count == 0
+                ? "Go to Page" : $"Page {currentPage + 1} of {count}, go to page");
+        }
         PageIndicator.IsEnabled = count != 0;
         Previous.IsEnabled = count != 0 && currentPage > 0;
         Next.IsEnabled = count != 0 && currentPage + 1 < count;
+        float zoom = pageCanvas?.Zoom ?? 1;
+        string zoomLabel = $"{zoom:P0}";
+        if (!Equals(ZoomLevel.Content, zoomLabel)) ZoomLevel.Content = zoomLabel;
+        ZoomIn.IsEnabled = count != 0 && zoom < 4;
+        ZoomOut.IsEnabled = count != 0 && zoom > 0.25f;
         if (count == 0 || !revealThumbnail || Thumbnails.SelectedItems.Count > 0) return;
         if (Thumbnails.Items[(int)currentPage] is ThumbnailPage item)
             Thumbnails.ScrollIntoView(item);

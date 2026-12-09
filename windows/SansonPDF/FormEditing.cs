@@ -25,14 +25,20 @@ public sealed partial class MainWindow
             var control = CreateField(field);
             if (control is null) continue;
             var bounds = field.Bounds;
+            double height = Math.Max(1, bounds.Bottom - bounds.Top);
             control.Width = Math.Max(1, bounds.Right - bounds.Left);
-            control.Height = Math.Max(1, bounds.Bottom - bounds.Top);
+            // Radio, check, and combo controls have a minimum visual size; give them
+            // room instead of clipping the glyph.
+            bool compact = field.Kind is FormFieldKind.RadioButton or FormFieldKind.Checkbox
+                or FormFieldKind.ComboBox or FormFieldKind.ListBox;
+            control.Height = compact ? Math.Max(20, height) : height;
             control.MinWidth = control.MinHeight = 0;
-            control.Padding = new Thickness(2, 0, 2, 0);
-            control.BorderThickness = new Thickness(highlightFields ? 1 : 0);
+            control.Padding = compact ? new Thickness(0) : new Thickness(4, 0, 4, 0);
+            if (field.Kind is FormFieldKind.ListBox) control.Padding = new Thickness(0);
+            control.BorderThickness = new Thickness(field.Kind is FormFieldKind.ListBox ? 0 : highlightFields ? 1 : 0);
             if (highlightFields)
                 control.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.DodgerBlue);
-            control.FontSize = Math.Clamp(control.Height * 0.55, 9, 16);
+            control.FontSize = Math.Clamp(height * 0.55, 9, 16);
             control.Tag = field.Id;
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, field.Name);
             Canvas.SetLeft(control, bounds.Left);
@@ -76,8 +82,9 @@ public sealed partial class MainWindow
 
     private void SelectorSetup(FormField field, out Microsoft.UI.Xaml.Controls.Primitives.Selector selector)
     {
-        var choice = field.Kind == FormFieldKind.ComboBox
-            ? (Microsoft.UI.Xaml.Controls.Primitives.Selector)new ComboBox() : new ListBox();
+        // PDF list boxes can hold long lists on one page. A combo box keeps the
+        // overlay compact and matches the other choice controls.
+        var choice = (Microsoft.UI.Xaml.Controls.Primitives.Selector)new ComboBox();
         choice.ItemsSource = field.Options.Select(option => option.Label).ToArray();
         choice.SelectedIndex = Array.FindIndex(field.Options, option => option.Selected);
         choice.SelectionChanged += (_, _) =>

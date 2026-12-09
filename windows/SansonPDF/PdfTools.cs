@@ -31,6 +31,7 @@ public sealed partial class MainWindow
     private ComboBox? appearanceTabs;
     private Action? refreshAppearance;
     private bool toolRunning;
+    private int noticeVersion;
 
     private static ComboBox Choice(string label, params object[] choices) => new()
     {
@@ -57,14 +58,16 @@ public sealed partial class MainWindow
     private async void OnPageAppearance(object sender, RoutedEventArgs args)
     {
         if (AppearancePane.Visibility == Visibility.Visible) { CloseAppearance(); return; }
-        if (!CanEdit || !await CommitFormEditsAsync()) return;
+        if (!CanEdit || !await CommitFormEditsAsync())
+        {
+            UpdateToolbar();
+            return;
+        }
         CancelSignature();
         var tabs = Choice("Page Appearance", "Watermark", "Numbers", "Crop");
         appearanceTabs = tabs;
         var options = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        var apply = new Button { Content = "Apply" };
         var export = new Button { Content = "Export Copy" };
-        var close = new Button { Content = "Close" };
         var warning = new TextBlock { TextWrapping = TextWrapping.Wrap };
         void Configure()
         {
@@ -114,8 +117,9 @@ public sealed partial class MainWindow
             {
                 try { layoutPreview = read(); warning.Text = ""; }
                 catch (InvalidDataException error) { layoutPreview = null; warning.Text = error.Message; }
-                apply.IsEnabled = export.IsEnabled = layoutPreview is not null;
+                export.IsEnabled = layoutPreview is not null;
                 pageCanvas?.RefreshAppearance();
+                UpdateFloatingControls();
             };
             foreach (var input in inputs.Children)
             {
@@ -126,22 +130,17 @@ public sealed partial class MainWindow
             refreshAppearance();
         }
         tabs.SelectionChanged += (_, _) => Configure();
-        close.Click += (_, _) => CloseAppearance();
-        apply.Click += async (_, _) =>
-        {
-            if (layoutPreview is { } tool && await RunDocumentAsync(active => active.ApplyLayoutTool(tool)))
-                CloseAppearance();
-        };
         export.Click += async (_, _) =>
         {
             if (layoutPreview is { } tool)
                 await ExportToolAsync(tool, "PDF", ".pdf", null);
         };
         AppearanceContent.Children.Clear();
-        foreach (var control in new UIElement[] { tabs, options, warning, apply, export, close })
+        foreach (var control in new UIElement[] { tabs, options, warning, export })
             AppearanceContent.Children.Add(control);
         AppearancePane.Visibility = Visibility.Visible;
         Configure();
+        UpdateToolbar();
     }
 
     private void CloseAppearance()
@@ -152,6 +151,7 @@ public sealed partial class MainWindow
         AppearancePane.Visibility = Visibility.Collapsed;
         AppearanceContent.Children.Clear();
         pageCanvas?.RefreshAppearance();
+        UpdateToolbar();
     }
 
     private static string Required(TextBox box) => !string.IsNullOrWhiteSpace(box.Text)
@@ -277,6 +277,13 @@ public sealed partial class MainWindow
         catch (Exception error) { ShowRenderError(ErrorMessage(error)); }
     }
 
+    private async Task SplitAfterAsync(uint page)
+    {
+        if (!CanEdit || document is not { } info || page + 1 >= info.PageCount) return;
+        if (!await ConfirmAsync("Split Document", $"Export two PDFs, splitting after page {page + 1}?", "Continue")) return;
+        await ExportToolAsync(new PdfTool.Split(1, $"1-{page + 1}, {page + 2}-{info.PageCount}"), "", null, null);
+    }
+
     private async void OnCreatePdf(object sender, RoutedEventArgs args) => await CreatePdfAsync();
 
     private async Task CreatePdfAsync(string[]? images = null)
@@ -351,25 +358,46 @@ public sealed partial class MainWindow
 
     private void ToolNotice(string message, string? output = null)
     {
+        noticeVersion++;
         RenderError.Title = "Sanson PDF";
         RenderError.Severity = InfoBarSeverity.Informational;
         RenderError.Message = message;
         RenderError.ActionButton = null;
         if (output is not null)
         {
-            var action = new Button { Content = "Open folder" };
+            var action = new Button { Content = Directory.Exists(output) ? "Open folder" : "Open" };
             action.Click += async (_, _) =>
             {
                 try
                 {
-                    string? folder = Directory.Exists(output) ? output : Path.GetDirectoryName(output);
-                    if (folder is not null)
-                        await Launcher.LaunchFolderAsync(await Windows.Storage.StorageFolder.GetFolderFromPathAsync(folder));
+                    if (Directory.Exists(output))
+                        await Launcher.LaunchFolderAsync(await Windows.Storage.StorageFolder.GetFolderFromPathAsync(output));
+                    else
+                        await Launcher.LaunchFileAsync(await Windows.Storage.StorageFile.GetFileFromPathAsync(output));
                 }
                 catch (Exception error) { ShowRenderError(ErrorMessage(error)); }
             };
             RenderError.ActionButton = action;
+            if (!Directory.Exists(output))
+            {
+                var show = new Button { Content = "Show in folder" };
+                show.Click += async (_, _) =>
+                {
+                    try
+                    {
+                        var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(output);
+                        var folder = await file.GetParentAsync();
+                        if (folder is null) return;
+                        var options = new Windows.System.FolderLauncherOptions();
+                        options.ItemsToSelect.Add(file);
+                        await Launcher.LaunchFolderAsync(folder, options);
+                    }
+                    catch (Exception error) { ShowRenderError(ErrorMessage(error)); }
+                };
+                RenderError.Content = show;
+            }
         }
+        else RenderError.Content = null;
         RenderError.IsOpen = true;
     }
 }

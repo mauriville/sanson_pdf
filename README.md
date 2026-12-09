@@ -45,6 +45,13 @@ restoration. Use Ctrl+mouse wheel or a pinch gesture to zoom, and Ctrl+G to jump
 Open `windows/SansonPDF.slnx` in Visual Studio after generating the core, or build it with
 `dotnet build windows/SansonPDF.slnx`.
 
+- The top bar holds the menus, the file name, and the Mac-style action buttons: Signatures,
+  **Page Actions** (rotate, insert, delete), Remove Password for encrypted PDFs, and a Page
+  Appearance toggle. Navigation and zoom live in a floating pill at the bottom of the page:
+  prev/next, page number, zoom out, zoom percentage with Actual Size / Fit Width / Fit Page,
+  and zoom in. The pill switches to Cancel / Place Signature while positioning a signature and
+  to Cancel / Apply while previewing watermark, page numbers, or crop.
+- Right-click a thumbnail for rotate, delete, extract, insert, or split after that page.
 - The **Page** menu rotates, deletes, extracts and inserts pages. Ctrl- or Shift-click to select
   thumbnails, then drag them to reorder. **Edit** provides undo and redo. Use Ctrl+S to save or
   Ctrl+Shift+S to save as. Encrypted PDFs open read-only.

@@ -54,6 +54,7 @@ public sealed partial class MainWindow
 
         Title = $"{Path.GetFileName(Source)}{(next.Document.Encrypted ? " (read-only)" : "")}" +
             $"{(next.Document.Dirty ? " •" : "")} — Sanson PDF";
+        ChromeTitle.Text = $"{Path.GetFileName(Source)}{(next.Document.Dirty ? " •" : "")}";
         UpdateEditCommands();
     }
 
@@ -67,6 +68,7 @@ public sealed partial class MainWindow
         RedoItem.Text = state?.RedoLabel is { } redo ? $"Redo {redo}" : "Redo";
         FlattenItem.IsEnabled = CanEdit && state?.Fields.Length > 0;
         SignaturesItem.IsEnabled = CanEdit;
+        UpdateToolbar();
     }
 
     private async Task<bool> RunDocumentAsync(Func<DocumentSession, SessionInfo?> operation, bool fromForm = false)
@@ -114,6 +116,16 @@ public sealed partial class MainWindow
     private Task<bool> ApplyAsync(PageEdit edit) => RunDocumentAsync(active => active.Apply(edit));
     private async void OnUndo(object sender, RoutedEventArgs args) => await RunDocumentAsync(active => active.Undo());
     private async void OnRedo(object sender, RoutedEventArgs args) => await RunDocumentAsync(active => active.Redo());
+
+    private void OnZoomKey(object sender, KeyRoutedEventArgs args)
+    {
+        const VirtualKey oemPlus = (VirtualKey)0xBB;
+        const VirtualKey oemMinus = (VirtualKey)0xBD;
+        if (args.Handled || pageCanvas is null || !IsModifierDown(VirtualKey.Control) ||
+            args.Key is not (oemPlus or oemMinus)) return;
+        args.Handled = true;
+        pageCanvas.ZoomBy(args.Key == oemPlus ? 1.2f : 1 / 1.2f);
+    }
 
     private async void OnEditKey(object sender, KeyRoutedEventArgs args)
     {

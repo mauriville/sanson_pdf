@@ -199,10 +199,8 @@ public sealed partial class MainWindow
                 Math.Clamp(center.Y - height / 2, 0, size.HeightPt - height), width, height));
         pageCanvas.RefreshOverlay(currentPage);
         Scroller.Focus(FocusState.Programmatic);
-        ToolNotice("Drag the signature or its corner to resize. Press Enter to place it or Esc to cancel.");
-        var place = new Button { Content = "Place signature" };
-        place.Click += async (_, _) => await PlaceSignatureAsync();
-        RenderError.ActionButton = place;
+        CloseAppearance();
+        UpdateFloatingControls();
     }
 
     private FrameworkElement? BuildSignaturePlacement(uint page)
@@ -269,7 +267,7 @@ public sealed partial class MainWindow
         if (signaturePlacement is not { } placement) return;
         signaturePlacement = null;
         pageCanvas?.RefreshOverlay(placement.Page);
-        RenderError.IsOpen = false;
+        UpdateFloatingControls();
     }
 
     private async void OnSignatureKey(object sender, KeyRoutedEventArgs args)
