@@ -30,12 +30,31 @@ impl PageEdit {
 }
 
 pub(crate) enum Edit {
+    Layout(LayoutEdit),
     Pages(PageEdit),
     Field(FieldId, FieldValue),
     Flatten,
     Signature(u32, Vec<u8>, crate::geometry::UiRect),
 }
 
+pub enum LayoutEdit {
+    Numbers(crate::tools::PageNumberOptions, u32),
+    Watermark(crate::tools::WatermarkOptions),
+    Crop(crate::tools::CropMargins, Option<u32>),
+}
+
+impl LayoutEdit {
+    pub fn export(&self, input: &Path, output: &Path) -> Result<(), PdfError> {
+        use crate::tools;
+        match self {
+            Self::Numbers(options, start) => {
+                tools::add_page_numbers_from(input, output, options, *start)
+            }
+            Self::Watermark(options) => tools::add_text_watermark(input, output, options),
+            Self::Crop(margins, page) => tools::crop_pdf_page(input, output, *margins, *page),
+        }
+    }
+}
 pub struct SessionInfo {
     pub document: DocMeta,
     /// Monotonically increases whenever the rendered document contents change.
@@ -121,6 +140,15 @@ pub struct DocumentSession {
 }
 
 impl DocumentSession {
+    pub fn apply_layout(&self, edit: LayoutEdit) -> Result<SessionInfo, PdfError> {
+        let label = match edit {
+            LayoutEdit::Numbers(..) => "Add Page Numbers",
+            LayoutEdit::Watermark(_) => "Add Watermark",
+            LayoutEdit::Crop(..) => "Crop Pages",
+        };
+        self.edit(Edit::Layout(edit), label, None)
+    }
+
     pub async fn open(
         engine: Engine,
         source: PathBuf,
@@ -188,7 +216,7 @@ impl DocumentSession {
     ) -> Result<SessionInfo, PdfError> {
         let mut state = self.state();
         state.ensure_editable()?;
-        let edits_pages = matches!(edit, Edit::Pages(_) | Edit::Signature(..));
+        let edits_pages = matches!(edit, Edit::Pages(_) | Edit::Signature(..) | Edit::Layout(_));
         let (meta, fields, bytes) = block_on(self.engine.edit_with_snapshot(self.id, edit))?;
         let coalesce = field.is_some() && field == state.last_field;
         let content = state.content;

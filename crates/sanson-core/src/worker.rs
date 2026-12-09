@@ -674,6 +674,21 @@ fn edit_with_snapshot<'a>(
     edit: Edit,
 ) -> Result<SnapshotResult, PdfError> {
     let previous = snapshot(documents, doc)?;
+    if let Edit::Layout(edit) = edit {
+        let dir = tempfile::tempdir().map_err(|error| PdfError::Io(error.to_string()))?;
+        let input = dir.path().join("input.pdf");
+        let output = dir.path().join("output.pdf");
+        fs::write(&input, &previous).map_err(|error| PdfError::Io(error.to_string()))?;
+        edit.export(&input, &output)?;
+        let bytes = fs::read(output).map_err(|error| PdfError::Io(error.to_string()))?;
+        let replacement = pdfium
+            .load_pdf_from_byte_vec(bytes, None)
+            .map_err(map_open_error)?;
+        let meta = document_meta(doc, &replacement, true)?;
+        let fields = forms::list_form_fields(&replacement)?;
+        documents.insert(doc, replacement);
+        return Ok((meta, fields, previous));
+    }
     if let Edit::Pages(PageEdit::Reorder { order }) = edit {
         let bytes = reorder_snapshot(&previous, &order)?;
         let replacement = pdfium
@@ -692,6 +707,7 @@ fn edit_with_snapshot<'a>(
         .ok_or(PdfError::UnknownDocument(doc))?;
     // Keep the original alive until the edit and its metadata are both valid.
     let result = match edit {
+        Edit::Layout(_) => unreachable!("layout handled before staging"),
         Edit::Pages(PageEdit::Delete { pages }) => delete_pages(documents, doc, pages),
         Edit::Pages(PageEdit::Rotate { pages, degrees }) => {
             rotate_pages(documents, doc, pages, degrees)

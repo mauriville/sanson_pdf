@@ -13,7 +13,7 @@ pub use images::{
 };
 pub use layout::{
     CropMargins, PageNumberOptions, PageNumberPosition, WatermarkOptions, add_page_numbers,
-    add_page_numbers_from, add_text_watermark, crop_pdf,
+    add_page_numbers_from, add_text_watermark, crop_pdf, crop_pdf_page,
 };
 pub use repair::{RepairMethod, RepairReport, repair_pdf};
 pub use security::{ProtectOptions, ProtectPermissions, protect_pdf, unlock_pdf};

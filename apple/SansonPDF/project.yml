@@ -33,6 +33,10 @@ targets:
             LSHandlerRank: Alternate
             LSItemContentTypes: [com.adobe.pdf]
             NSDocumentClass: SansonDocument
+          - CFBundleTypeName: Images
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.png, public.jpeg, public.tiff, com.compuserve.gif, org.webmproject.webp, com.microsoft.bmp]
     postBuildScripts:
       - name: Bundle PDFium and app icon
         inputFiles:

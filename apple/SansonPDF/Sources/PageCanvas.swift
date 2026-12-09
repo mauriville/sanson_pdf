@@ -9,6 +9,7 @@ struct PageCanvas: NSViewRepresentable {
     let highlightFields: Bool
     let signaturePlacement: SignaturePlacement?
     let formEnabled: Bool
+    let layoutPreview: PdfTool?
 
     func makeNSView(context: Context) -> PageScrollView {
         PageScrollView(model: model, document: document)
@@ -17,6 +18,7 @@ struct PageCanvas: NSViewRepresentable {
     func updateNSView(_ view: PageScrollView, context: Context) {
         view.updateForms(fields, highlight: highlightFields, enabled: formEnabled)
         view.updateSignature(signaturePlacement)
+        view.updateLayoutPreview(layoutPreview)
     }
 
     static func dismantleNSView(_ view: PageScrollView, coordinator: ()) {
@@ -39,6 +41,7 @@ final class PageScrollView: NSScrollView {
         var key: RenderKey?
         var task: Task<Void, Never>?
         var form: FormOverlay?
+        var preview: PreviewHost?
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -64,6 +67,13 @@ final class PageScrollView: NSScrollView {
         required init?(coder: NSCoder) { nil }
     }
 
+    private final class PreviewHost: NSHostingView<LayoutPreview> {
+        var interactive = false
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            interactive ? super.hitTest(point) : nil
+        }
+    }
+
     private final class PaperDesk: NSView {
         override var isFlipped: Bool { true }
     }
@@ -83,6 +93,7 @@ final class PageScrollView: NSScrollView {
     private let openingPage: Int
     private var pageFields: [UInt32: [FormField]] = [:]
     private var highlights = true
+    private var layoutPreview: PdfTool?
     private var formEnabled = true
     private var signatureView: SignatureStampView?
 
@@ -330,6 +341,40 @@ final class PageScrollView: NSScrollView {
         if stamp.superview == nil { desk.addSubview(stamp, positioned: .above, relativeTo: nil) }
     }
 
+    func updateLayoutPreview(_ tool: PdfTool?) {
+        layoutPreview = tool
+        for (page, tile) in tiles { updatePreview(tile, page: page) }
+    }
+
+    private func updatePreview(_ tile: PageTile, page: Int) {
+        guard let layoutPreview, let model else {
+            tile.preview?.removeFromSuperview()
+            tile.preview = nil
+            return
+        }
+        if case let .crop(_, _, _, _, target?) = layoutPreview, Int(target) != page {
+            tile.preview?.removeFromSuperview()
+            tile.preview = nil
+            return
+        }
+        let view = LayoutPreview(tool: layoutPreview, page: page, pageCount: frames.count,
+                                 scale: CGFloat(zoom), model: model)
+        let host = tile.preview ?? PreviewHost(rootView: view)
+        // Keep the same hosted view during a crop drag so its gesture state survives.
+        if case .crop = layoutPreview {
+            if !host.interactive || host.rootView.scale != view.scale { host.rootView = view }
+            host.interactive = true
+        } else {
+            host.rootView = view
+            host.interactive = false
+        }
+        host.frame = tile.bounds
+        if host.superview == nil {
+            tile.preview = host
+            tile.addSubview(host)
+        }
+    }
+
     private func refresh() {
         guard !updating, !frames.isEmpty, contentSize.height > 1 else { return }
         updating = true
@@ -365,6 +410,7 @@ final class PageScrollView: NSScrollView {
             }
             tile.frame = rect(for: page)
             updateForm(on: tile, page: page)
+            updatePreview(tile, page: page)
         }
         // Queue the visible pages before opportunistic renders above and below.
         for page in start..<end { enqueue(page) }

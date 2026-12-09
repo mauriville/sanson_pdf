@@ -5,6 +5,47 @@ import XCTest
 
 final class ViewerTests: XCTestCase {
     @MainActor
+    func testAppearanceToolsApplyUndoAndSave() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = ViewerModel(source: fixture(named: "sample.pdf"))
+        model.open()
+        defer { model.close() }
+        try await waitForOpen(model)
+        let session = try XCTUnwrap(model.session)
+        let original = session.info()
+        let before = try await model.render(0, options: .page(scale: 0.5))
+        let beforePixels = try XCTUnwrap(before?.dataProvider?.data) as Data
+        let edits: [(PdfTool, String)] = [
+            (.watermark(text: "DRAFT", fontSize: 48, opacity: 0.5, angle: -25), "Add Watermark"),
+            (.pageNumbers(format: "{page}", start: 7, fontSize: 14, margin: 24, position: .bottomCenter), "Add Page Numbers"),
+            (.crop(left: 12, top: 12, right: 12, bottom: 12, page: 0), "Crop Pages"),
+        ]
+        for (index, item) in edits.enumerated() {
+            let updated = try session.applyLayoutTool(tool: item.0)
+            XCTAssertEqual(updated.undoLabel, item.1)
+            XCTAssertTrue(updated.document.dirty)
+            let after = try await model.render(0, options: .page(scale: 0.5))
+            XCTAssertNotEqual(try XCTUnwrap(after?.dataProvider?.data) as Data, beforePixels)
+            if index == 2 {
+                XCTAssertEqual(updated.document.pageSizes[0].widthPt, original.document.pageSizes[0].widthPt - 24)
+            }
+            let path = folder.appendingPathComponent("\(index).pdf")
+            _ = try session.writeCopy(path: path.path)
+            let reopened = ViewerModel(source: path)
+            reopened.open()
+            try await waitForOpen(reopened)
+            let saved = try await reopened.render(0, options: .page(scale: 0.5))
+            XCTAssertEqual(try XCTUnwrap(saved?.dataProvider?.data) as Data, try XCTUnwrap(after?.dataProvider?.data) as Data)
+            reopened.close()
+            XCTAssertFalse(try session.undo().document.dirty)
+            let undone = try await model.render(0, options: .page(scale: 0.5))
+            XCTAssertEqual(try XCTUnwrap(undone?.dataProvider?.data) as Data, beforePixels)
+        }
+    }
+
+    @MainActor
     func testReopenRestoresPageAndZoom() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -64,12 +105,16 @@ final class ViewerTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: split.path).count, 1)
         let text = try await run(.exportText(markdown: true), "export.md")
         XCTAssertFalse(try String(contentsOf: text, encoding: .utf8).isEmpty)
+        _ = try await run(.exportText(markdown: false), "export.txt")
+        _ = try await run(.copyPdf, "copy.pdf")
         _ = try await run(.pageNumbers(format: "{page}", start: 5, fontSize: 12, margin: 20, position: .bottomRight), "numbered.pdf")
         _ = try await run(.watermark(text: "DRAFT", fontSize: 20, opacity: 0.3, angle: -20), "watermarked.pdf")
-        _ = try await run(.crop(left: 10, top: 10, right: 10, bottom: 10), "cropped.pdf")
+        _ = try await run(.crop(left: 10, top: 10, right: 10, bottom: 10, page: nil), "cropped.pdf")
         _ = try await run(.repair, "repaired.pdf")
         let rendered = try await run(.exportImages(dpi: 72, jpeg: false), "")
         let image = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: rendered, includingPropertiesForKeys: nil).first)
+        let jpeg = try await run(.exportImages(dpi: 72, jpeg: true), "")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(at: jpeg, includingPropertiesForKeys: nil).first?.pathExtension, "jpg")
         _ = try await run(.createPdf(images: [image.path], dpi: 72, fit: .a4), "images.pdf")
         XCTAssertEqual(model.revision, revision)
         XCTAssertTrue(model.info?.dirty == true)

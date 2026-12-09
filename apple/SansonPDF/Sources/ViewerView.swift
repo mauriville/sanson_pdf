@@ -19,7 +19,7 @@ struct ViewerView: View {
                 } detail: {
                     PageCanvas(model: model, document: document, fields: model.fields,
                                highlightFields: model.highlightFields, signaturePlacement: model.signaturePlacement,
-                               formEnabled: model.canFill)
+                               formEnabled: model.canFill, layoutPreview: model.layoutPreview)
                         .id("\(document.id):\(model.pageRevision)")
                         .overlay(alignment: .bottom) {
                             if model.signaturePlacement != nil {
@@ -37,6 +37,17 @@ struct ViewerView: View {
             }
         }
         .inspector(isPresented: $model.showTools) { ToolsInspector(model: model) }
+        .sheet(item: $model.toolSheet, onDismiss: { model.splitAfter = nil }) { tool in
+            ToolsInspector(model: model, mode: tool)
+        }
+        .overlay(alignment: .topTrailing) {
+            toolNotification.padding(16)
+        }
+        .task(id: model.showToolResult) {
+            guard model.showToolResult else { return }
+            try? await Task.sleep(for: .seconds(12))
+            if !Task.isCancelled { model.showToolResult = false }
+        }
         .toolbar {
             if let document = model.info {
                 ToolbarItemGroup(placement: .automatic) {
@@ -67,9 +78,9 @@ struct ViewerView: View {
                     .help("Delete Pages")
                     .disabled(!model.canDelete)
                     if document.encrypted {
-                        Image(systemName: "lock")
-                            .help("Encrypted PDF — open an unlocked copy to edit")
-                            .accessibilityLabel("Encrypted PDF, read-only")
+                        Button { model.toolSheet = .unlock } label: {
+                            Label("Remove Password", systemImage: "lock")
+                        }.help("Export an unlocked copy")
                     }
                     if model.busy || model.saving { ProgressView().controlSize(.small).accessibilityLabel("Working on PDF") }
                 }
@@ -79,8 +90,9 @@ struct ViewerView: View {
                     .help("Open PDF")
             }
             ToolbarItem(placement: .primaryAction) {
-                Button { model.showTools.toggle() } label: { Label("Tools", systemImage: "sidebar.right") }
-                    .help("Tools")
+                Button { model.showTools.toggle() } label: { Label("Page Appearance", systemImage: "slider.horizontal.3") }
+                    .help("Page Appearance")
+                    .disabled(model.info?.encrypted != false)
             }
         }
         .sheet(isPresented: $model.showSignatures) {
@@ -97,7 +109,9 @@ struct ViewerView: View {
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter { $0.isFileURL && $0.pathExtension.lowercased() == "pdf" }
             for file in files { openPDF(at: file) }
-            return !files.isEmpty
+            let images = urls.filter(isSupportedToolImage)
+            if !images.isEmpty { (NSApp.delegate as? AppDelegate)?.importImages(images) }
+            return !files.isEmpty || !images.isEmpty
         }
         .sheet(isPresented: $model.showPagePicker) {
             VStack(alignment: .leading, spacing: 14) {
@@ -120,6 +134,38 @@ struct ViewerView: View {
             .padding(22)
             .frame(width: 280)
             .onAppear { pageNumber = String(model.currentPage + 1) }
+        }
+    }
+
+    @ViewBuilder private var toolNotification: some View {
+        if model.toolRunning {
+            ProgressView("Exporting…").controlSize(.small)
+                .padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        } else if model.showToolResult, let result = model.toolResult, let path = result.paths.first {
+            let url = URL(fileURLWithPath: path)
+            VStack(alignment: .leading, spacing: 6) {
+                Label(result.summary, systemImage: "checkmark.circle")
+                    .font(.headline)
+                Text(url.lastPathComponent).foregroundStyle(.secondary).lineLimit(1)
+                HStack {
+                    Button("Open") {
+                        if url.pathExtension.lowercased() == "pdf" { openPDF(at: url) }
+                        else { NSWorkspace.shared.open(url) }
+                    }
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    Button { model.showToolResult = false } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel("Dismiss export result")
+                }
+            }
+            .padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        } else if let error = model.toolError {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Export failed", systemImage: "exclamationmark.circle").font(.headline)
+                Text(error).textSelection(.enabled)
+                Button("Dismiss") { model.dismissToolError() }
+            }
+            .padding(12).frame(maxWidth: 350, alignment: .leading)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
         }
     }
 
@@ -176,6 +222,7 @@ struct ViewerView: View {
                 Text(error).textSelection(.enabled)
             } actions: {
                 Button("Open Another PDF", action: openDocument)
+                if model.source != nil { Button("Try to Repair…") { model.toolSheet = .repair } }
             }
         } else {
             ContentUnavailableView {
@@ -213,6 +260,12 @@ struct ViewerView: View {
                     .disabled(!model.canEdit || pages.isEmpty)
                 Button("Insert PDF…") { model.presentInsert(in: model.canvas?.window) }
                     .disabled(!model.canEdit)
+                if let page = selected.max(), selected.count == 1, page + 1 < Int(document.pageCount) {
+                    Button("Split After This Page…") {
+                        model.splitAfter = page
+                        model.toolSheet = .split
+                    }.disabled(!model.canEdit)
+                }
             } primaryAction: { pages in
                 if let page = pages.min() { model.command = .page(page) }
             }

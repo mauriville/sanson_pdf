@@ -29,9 +29,15 @@ final class ViewerModel {
     var showPagePicker = false
     var showSignatures = false
     var showTools = false
+    var toolSheet: ToolsInspector.Tool?
+    var importedImages: [URL] = []
+    var splitAfter: Int?
+    var layoutPreview: PdfTool?
+    var cropDraft: CropDraft = .init()
     private(set) var toolRunning = false
     private(set) var toolError: String?
     private(set) var toolResult: ToolResult?
+    var showToolResult = false
     var signaturePlacement: SignaturePlacement?
     var selection: Set<Int> = []
     var actionError: String?
@@ -207,6 +213,7 @@ final class ViewerModel {
         toolRunning = true
         toolError = nil
         toolResult = nil
+        showToolResult = false
         Task {
             defer { toolRunning = false }
             guard await settleFormEdits() else { return }
@@ -218,7 +225,17 @@ final class ViewerModel {
                 toolResult = try await Task.detached {
                     try engine.runTool(tool: tool, session: session, source: input, output: path)
                 }.value
+                showToolResult = true
             } catch { toolError = Self.message(for: error) }
+        }
+    }
+
+    func dismissToolError() { toolError = nil }
+
+    func applyLayoutTool(_ tool: PdfTool) {
+        Task {
+            guard await settleFormEdits(), canEdit, let session else { return }
+            run { try session.applyLayoutTool(tool: tool) }
         }
     }
 

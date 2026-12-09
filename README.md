@@ -70,10 +70,10 @@ Click a form field to fill it in, or use the Form menu to flatten the form.
 Use **Form → Signatures…** to draw or import a signature and save it to your
 local library. Drag the preview or its bottom-right handle, then press Return
 to place it or Escape to cancel. Placement is undoable.
-Open **View → Tools** (⌥⌘I) to protect, unlock, split, crop, number, watermark,
-repair, or convert PDFs. Tools export separate files, including any unsaved edits
-from the current PDF. Use **File → Standalone Tools…** to convert images or repair
-a PDF when no document is open. **Sanson PDF → Settings…** controls zoom defaults,
+Open **View → Page Appearance** (⌥⌘I) to preview and apply crop, page numbers,
+or a watermark. Apply is undoable, and Export Copy leaves the open document unchanged.
+Find format conversion, passwords, and repair in **File** and splitting in **Page**.
+Exports include any unsaved document edits. **Sanson PDF → Settings…** controls zoom defaults,
 form highlights, thumbnail size, and the signature library folder.
 
 ## App icons

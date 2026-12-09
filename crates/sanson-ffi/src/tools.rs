@@ -37,6 +37,7 @@ pub struct Permissions {
 
 #[derive(uniffi::Enum)]
 pub enum PdfTool {
+    CopyPdf,
     Protect {
         password: String,
         owner_password: Option<String>,
@@ -67,6 +68,7 @@ pub enum PdfTool {
         top: f32,
         right: f32,
         bottom: f32,
+        page: Option<u32>,
     },
     Repair,
     ExportImages {
@@ -81,6 +83,75 @@ pub enum PdfTool {
     ExportText {
         markdown: bool,
     },
+}
+
+impl PdfTool {
+    fn into_layout(self) -> Result<sanson_core::LayoutEdit, PdfError> {
+        use sanson_core::LayoutEdit;
+        Ok(match self {
+            Self::PageNumbers {
+                format,
+                start,
+                font_size,
+                margin,
+                position,
+            } => {
+                let position = match position {
+                    NumberPosition::BottomRight => pdf::PageNumberPosition::BottomRight,
+                    NumberPosition::BottomCenter => pdf::PageNumberPosition::BottomCenter,
+                    NumberPosition::TopRight => pdf::PageNumberPosition::TopRight,
+                    NumberPosition::TopCenter => pdf::PageNumberPosition::TopCenter,
+                };
+                LayoutEdit::Numbers(
+                    pdf::PageNumberOptions {
+                        format,
+                        font_size,
+                        margin,
+                        position,
+                    },
+                    start,
+                )
+            }
+            Self::Watermark {
+                text,
+                font_size,
+                opacity,
+                angle,
+            } => LayoutEdit::Watermark(pdf::WatermarkOptions {
+                text,
+                font_size,
+                opacity,
+                rotation_degrees: angle,
+            }),
+            Self::Crop {
+                left,
+                top,
+                right,
+                bottom,
+                page,
+            } => LayoutEdit::Crop(
+                pdf::CropMargins {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                },
+                page,
+            ),
+            _ => {
+                return Err(PdfError::Tool(
+                    "This tool cannot change the open document".into(),
+                ));
+            }
+        })
+    }
+}
+
+#[uniffi::export]
+impl DocumentSession {
+    pub fn apply_layout_tool(&self, tool: PdfTool) -> Result<crate::SessionInfo, SansonError> {
+        Ok(self.session.apply_layout(tool.into_layout()?)?.into())
+    }
 }
 
 #[derive(uniffi::Record)]
@@ -122,6 +193,7 @@ impl PdfEngine {
             (_, Some(source), _) if same_path(source, &output) => {
                 return Err(PdfError::OutputIsSource);
             }
+            (PdfTool::CopyPdf, _, _) => PathBuf::new(),
             (PdfTool::Unlock { .. }, Some(source), _) | (PdfTool::Repair, Some(source), None) => {
                 source.to_owned()
             }
@@ -138,6 +210,13 @@ impl PdfEngine {
         };
         let mut summary = "Export complete".to_owned();
         let paths = match tool {
+            PdfTool::CopyPdf => {
+                session
+                    .ok_or_else(|| PdfError::Tool("Choose a PDF first".into()))?
+                    .session
+                    .write_copy(output.clone())?;
+                vec![output]
+            }
             PdfTool::Protect {
                 password,
                 owner_password,
@@ -182,66 +261,10 @@ impl PdfEngine {
                 };
                 return Ok(publish_folder(dir, paths));
             }
-            PdfTool::PageNumbers {
-                format,
-                start,
-                font_size,
-                margin,
-                position,
-            } => {
-                let position = match position {
-                    NumberPosition::BottomRight => pdf::PageNumberPosition::BottomRight,
-                    NumberPosition::BottomCenter => pdf::PageNumberPosition::BottomCenter,
-                    NumberPosition::TopRight => pdf::PageNumberPosition::TopRight,
-                    NumberPosition::TopCenter => pdf::PageNumberPosition::TopCenter,
-                };
-                pdf::add_page_numbers_from(
-                    input,
-                    &output,
-                    &pdf::PageNumberOptions {
-                        format,
-                        font_size,
-                        margin,
-                        position,
-                    },
-                    start,
-                )?;
-                vec![output]
-            }
-            PdfTool::Watermark {
-                text,
-                font_size,
-                opacity,
-                angle,
-            } => {
-                pdf::add_text_watermark(
-                    input,
-                    &output,
-                    &pdf::WatermarkOptions {
-                        text,
-                        font_size,
-                        opacity,
-                        rotation_degrees: angle,
-                    },
-                )?;
-                vec![output]
-            }
-            PdfTool::Crop {
-                left,
-                top,
-                right,
-                bottom,
-            } => {
-                pdf::crop_pdf(
-                    input,
-                    &output,
-                    pdf::CropMargins {
-                        left,
-                        top,
-                        right,
-                        bottom,
-                    },
-                )?;
+            tool @ (PdfTool::PageNumbers { .. }
+            | PdfTool::Watermark { .. }
+            | PdfTool::Crop { .. }) => {
+                tool.into_layout()?.export(&input, &output)?;
                 vec![output]
             }
             PdfTool::Repair => {

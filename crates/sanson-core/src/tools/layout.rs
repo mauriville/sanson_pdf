@@ -212,6 +212,15 @@ pub fn crop_pdf(
     output: impl AsRef<Path>,
     margins: CropMargins,
 ) -> Result<(), PdfError> {
+    crop_pdf_page(input, output, margins, None)
+}
+
+pub fn crop_pdf_page(
+    input: impl AsRef<Path>,
+    output: impl AsRef<Path>,
+    margins: CropMargins,
+    page: Option<u32>,
+) -> Result<(), PdfError> {
     let values = [margins.left, margins.top, margins.right, margins.bottom];
     if !values.into_iter().all(f32::is_finite) || values.into_iter().any(|value| value < 0.0) {
         return Err(PdfError::Tool(
@@ -219,9 +228,18 @@ pub fn crop_pdf(
         ));
     }
     let mut document = load_document(input.as_ref())?;
-    let page_ids: Vec<_> = document.get_pages().into_values().collect();
+    let mut page_ids: Vec<_> = document.get_pages().into_values().collect();
     if page_ids.is_empty() {
         return Err(PdfError::EmptyPageSelection);
+    }
+    if let Some(page) = page {
+        let id = *page_ids
+            .get(page as usize)
+            .ok_or(PdfError::PageOutOfBounds {
+                page,
+                page_count: page_ids.len() as u32,
+            })?;
+        page_ids = vec![id];
     }
     for page_id in page_ids {
         let media = get_page_rect(&document, page_id, b"MediaBox")?;

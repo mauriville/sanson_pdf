@@ -26,6 +26,11 @@ enum SansonApp {
         file.addItem(withTitle: "Open…", action: #selector(NSDocumentController.openDocument(_:)), keyEquivalent: "o")
             .target = NSDocumentController.shared
         file.addItem(withTitle: "Standalone Tools…", action: #selector(AppDelegate.showStandaloneTools(_:)), keyEquivalent: "").target = delegate
+        file.addItem(withTitle: "New from Images…", action: #selector(AppDelegate.newFromImages(_:)), keyEquivalent: "").target = delegate
+        file.addItem(withTitle: "Export As…", action: #selector(ViewerWindow.exportPDF(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Password Protect…", action: #selector(ViewerWindow.protectPDF(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Remove Password…", action: #selector(ViewerWindow.unlockPDF(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Repair PDF…", action: #selector(ViewerWindow.repairPDF(_:)), keyEquivalent: "")
         let recent = addMenu("Open Recent", to: file)
         recent.delegate = delegate
         file.addItem(.separator())
@@ -49,6 +54,7 @@ enum SansonApp {
         page.addItem(.separator())
         page.addItem(withTitle: "Extract Pages…", action: #selector(ViewerWindow.extractPages(_:)), keyEquivalent: "")
         page.addItem(withTitle: "Insert PDF…", action: #selector(ViewerWindow.insertPDF(_:)), keyEquivalent: "")
+        page.addItem(withTitle: "Split Document…", action: #selector(ViewerWindow.splitPDF(_:)), keyEquivalent: "")
 
         let view = addMenu("View", to: bar)
         view.addItem(withTitle: "Zoom In", action: #selector(ViewerWindow.zoomIn(_:)), keyEquivalent: "+")
@@ -59,7 +65,7 @@ enum SansonApp {
         let jump = view.addItem(withTitle: "Go to Page…", action: #selector(ViewerWindow.goToPage(_:)), keyEquivalent: "g")
         jump.keyEquivalentModifierMask = [.command, .option]
         view.addItem(withTitle: "Highlight Fields", action: #selector(ViewerWindow.toggleFieldHighlights(_:)), keyEquivalent: "")
-        let tools = view.addItem(withTitle: "Tools", action: #selector(ViewerWindow.toggleTools(_:)), keyEquivalent: "i")
+        let tools = view.addItem(withTitle: "Page Appearance", action: #selector(ViewerWindow.toggleTools(_:)), keyEquivalent: "i")
         tools.keyEquivalentModifierMask = [.command, .option]
 
         let form = addMenu("Form", to: bar)
@@ -101,14 +107,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func showStandaloneTools(_ sender: Any?) {
+        showToolWindow(.standalone)
+    }
+
+    @objc func newFromImages(_ sender: Any?) {
+        showToolWindow(.create, images: [])
+    }
+
+    func importImages(_ urls: [URL]) {
+        showToolWindow(.create, images: urls)
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let images = urls.filter(isSupportedToolImage)
+        for url in urls where url.pathExtension.lowercased() == "pdf" { openPDF(at: url) }
+        if !images.isEmpty { importImages(images) }
+    }
+
+    private func showToolWindow(_ tool: ToolsInspector.Tool, images: [URL] = []) {
         if standaloneWindow == nil {
             let window = ViewerWindow(model: ViewerModel(source: nil))
             window.title = "Sanson PDF Tools"
             window.isReleasedWhenClosed = false
             standaloneWindow = window
         }
-        standaloneWindow?.model.showTools = true
         standaloneWindow?.makeKeyAndOrderFront(nil)
+        standaloneWindow?.model.importedImages = images
+        standaloneWindow?.model.toolSheet = tool
     }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }
@@ -159,6 +184,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
+func isSupportedToolImage(_ url: URL) -> Bool {
+    guard url.isFileURL, let type = UTType(filenameExtension: url.pathExtension) else { return false }
+    return [.png, .jpeg, .tiff, .gif, .webP, .bmp].contains(type)
+}
+
 @MainActor
 func openPDF(at url: URL) {
     NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
@@ -192,6 +222,11 @@ final class ViewerWindow: NSWindow {
     @objc func goToPage(_ sender: Any?) { model.showPagePicker = model.info != nil }
     @objc func toggleFieldHighlights(_ sender: Any?) { model.highlightFields.toggle() }
     @objc func toggleTools(_ sender: Any?) { model.showTools.toggle() }
+    @objc func exportPDF(_ sender: Any?) { model.toolSheet = .export }
+    @objc func protectPDF(_ sender: Any?) { model.toolSheet = .protect }
+    @objc func unlockPDF(_ sender: Any?) { model.toolSheet = .unlock }
+    @objc func repairPDF(_ sender: Any?) { model.toolSheet = .repair }
+    @objc func splitPDF(_ sender: Any?) { model.toolSheet = .split }
     @objc func showSignatures(_ sender: Any?) { if model.canEdit { model.showSignatures = true } }
     @objc func flattenForm(_ sender: Any?) {
         guard model.canFill, !model.fields.isEmpty else { return }
@@ -266,6 +301,10 @@ final class ViewerWindow: NSWindow {
             return model.fields.contains(where: \.canFill)
         case #selector(flattenForm(_:)): return model.canFill && !model.fields.isEmpty
         case #selector(showSignatures(_:)): return model.canEdit
+        case #selector(exportPDF(_:)), #selector(protectPDF(_:)), #selector(splitPDF(_:)),
+             #selector(toggleTools(_:)): return model.canEdit
+        case #selector(unlockPDF(_:)): return model.info?.encrypted == true
+        case #selector(repairPDF(_:)): return true
         case #selector(revertPDF(_:)): return model.canEdit && model.info?.dirty == true
         default: return super.validateMenuItem(item)
         }
