@@ -1,8 +1,28 @@
 # Sanson PDF
 
-A native PDF desk with a shared Rust/PDFium core, a SwiftUI app on macOS, and a GPUI app on Windows.
+A native PDF desk with a shared Rust/PDFium core, a SwiftUI app on macOS, and a WinUI 3 viewer
+in development on Windows. The GPUI app remains the Windows editor and release build for now.
 
-## Windows setup
+## Native Windows viewer (WinUI 3, x64)
+
+Install the Rust MSVC toolchain and Windows SDK listed below, plus the .NET 10 SDK.
+Generate the C# UniFFI bindings and start the unpackaged viewer:
+
+```powershell
+.\scripts\get-pdfium.ps1
+cargo install uniffi-bindgen-cs --locked --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag v0.12.1+v0.32.2
+cargo run --locked -p xtask -- windows-core
+dotnet run --project windows/SansonPDF -- .\test-files\sample.pdf
+dotnet test windows/SansonCore.Tests
+```
+
+Omit the PDF argument to launch with an Open dialog. The viewer supports continuous scrolling,
+thumbnails, password-protected PDFs, drag and drop, Recent files, and per-file page and zoom
+restoration. Use Ctrl+mouse wheel or a pinch gesture to zoom, and Ctrl+G to jump to a page.
+Open `windows/SansonPDF.slnx` in Visual Studio after generating the core, or build it with
+`dotnet build windows/SansonPDF.slnx`.
+
+## Windows GPUI editor setup
 
 1. Install Rust with the stable MSVC toolchain:
 

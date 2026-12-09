@@ -8,3 +8,7 @@
 /apple/SansonCore/Generated/
 /apple/SansonPDF/SansonPDF.xcodeproj/
 /apple/SansonPDF/Info.plist
+/windows/**/bin/
+/windows/**/obj/
+/windows/SansonCore/Generated/
+/windows/.vs/

@@ -1,0 +1,437 @@
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Sanson.Core;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+using Windows.System;
+using WinRT.Interop;
+
+namespace SansonPDF;
+
+public sealed partial class MainWindow : Window
+{
+    private readonly App app;
+    private readonly Preferences preferences;
+    private readonly Dictionary<uint, WriteableBitmap> thumbnails = [];
+    private readonly Queue<uint> thumbnailOrder = [];
+    private readonly Dictionary<DependencyObject, RenderRequest> thumbnailRequests = [];
+    private DocumentSession? session;
+    private DocumentInfo? document;
+    private PageCanvas? pageCanvas;
+    private PdfEngine? engine;
+    private ContentDialog? activeDialog;
+    private XamlRoot? xamlRoot;
+    private double rasterizationScale;
+    private bool initializedView;
+    private bool picking;
+    private bool closed;
+    private uint currentPage;
+
+    public string? Source { get; private set; }
+    public bool CanOpenInPlace => !closed && Source is null && session is null;
+    public sealed record ThumbnailPage(uint Index)
+    {
+        public string Label => $"{Index + 1}";
+        public override string ToString() => $"Page {Label}";
+    }
+
+    internal MainWindow(App app, Preferences preferences)
+    {
+        const VirtualKey oemPlus = (VirtualKey)0xBB;
+        const VirtualKey oemMinus = (VirtualKey)0xBD;
+        this.app = app;
+        this.preferences = preferences;
+        InitializeComponent();
+        Title = "Sanson PDF";
+        SystemBackdrop = new MicaBackdrop();
+        Closed += OnClosed;
+        ZoomIn.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = oemPlus, Modifiers = VirtualKeyModifiers.Control });
+        ZoomIn.KeyboardAccelerators.Add(new KeyboardAccelerator
+        {
+            Key = oemPlus, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift
+        });
+        ZoomOut.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = oemMinus, Modifiers = VirtualKeyModifiers.Control });
+        Root.Loaded += (_, _) =>
+        {
+            xamlRoot = Root.XamlRoot;
+            rasterizationScale = xamlRoot.RasterizationScale;
+            xamlRoot.Changed += OnXamlRootChanged;
+        };
+        Scroller.AddHandler(UIElement.PointerWheelChangedEvent,
+            new PointerEventHandler(OnPointerWheel), true);
+        RefreshRecentMenu();
+        UpdateNavigation();
+    }
+
+    internal void PickFilesOnLoad()
+    {
+        if (Root.IsLoaded) OnOpen(this, new RoutedEventArgs());
+        else Root.Loaded += PickOnce;
+
+        void PickOnce(object sender, RoutedEventArgs args)
+        {
+            Root.Loaded -= PickOnce;
+            if (CanOpenInPlace) OnOpen(sender, args);
+        }
+    }
+
+    internal async void OpenPdf(string path)
+    {
+        Source = path;
+        Title = $"{Path.GetFileName(path)} — Sanson PDF";
+        try
+        {
+            SetLoading(true);
+            engine = await app.GetEngineAsync();
+            string? password = null;
+            while (!closed)
+            {
+                try
+                {
+                    var opened = await engine.OpenSession(path, password);
+                    if (closed)
+                    {
+                        opened.Dispose();
+                        return;
+                    }
+                    session = opened;
+                    InstallDocument(opened.Info().Document);
+                    return;
+                }
+                catch (SansonException.PasswordRequired) when (!closed)
+                {
+                    SetLoading(false);
+                    Status.Text = "This PDF is password protected.";
+                    password = await AskPasswordAsync(password is not null);
+                    if (closed) return;
+                    if (password is null)
+                    {
+                        ShowOpenError("Opening the password-protected PDF was canceled.");
+                        return;
+                    }
+                    SetLoading(true);
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            if (!closed) ShowOpenError(ErrorMessage(error));
+        }
+    }
+
+    private void InstallDocument(DocumentInfo info)
+    {
+        if (info.PageCount == 0)
+            throw new InvalidDataException("This PDF contains no pages.");
+
+        document = info;
+        pageCanvas = new PageCanvas(Scroller, Pages, engine!, info,
+            page => thumbnails.GetValueOrDefault(page), ShowRenderError);
+        Thumbnails.ItemsSource = Enumerable.Range(0, checked((int)info.PageCount))
+            .Select(index => new ThumbnailPage((uint)index)).ToArray();
+        if (info.Encrypted)
+            Title = $"{Path.GetFileName(Source)} (read-only) — Sanson PDF";
+        preferences.Remember(Source!, preferences.PositionFor(Source!) ?? new ReadingPosition(0, 0));
+        app.RefreshRecentMenus();
+        SetLoading(false);
+        EmptyState.Visibility = Visibility.Collapsed;
+        DocumentView.Visibility = Visibility.Visible;
+        InitializeView();
+    }
+
+    private void InitializeView()
+    {
+        if (initializedView || pageCanvas is not { HasViewport: true } canvas || document is null)
+            return;
+
+        initializedView = true;
+        canvas.Update();
+        var position = preferences.PositionFor(Source!);
+        if (position is { Zoom: > 0 } && float.IsFinite(position.Zoom) && position.Page < document.PageCount)
+            canvas.GoTo(position.Page, PdfWorkspace.ClampZoom(position.Zoom));
+        else
+            canvas.Fit(0, fitHeight: false);
+        UpdateNavigation();
+    }
+
+    private async Task<string?> AskPasswordAsync(bool retry)
+    {
+        var password = new PasswordBox { Header = retry ? "Incorrect password. Try again." : "Password" };
+        var dialog = new ContentDialog
+        {
+            Title = "Open protected PDF",
+            Content = password,
+            PrimaryButtonText = "Open",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary
+        };
+        dialog.Opened += (_, _) => password.Focus(FocusState.Programmatic);
+        return await ShowDialogAsync(dialog) == ContentDialogResult.Primary ? password.Password : null;
+    }
+
+    private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
+    {
+        if (closed || activeDialog is not null) return ContentDialogResult.None;
+        activeDialog = dialog;
+        dialog.XamlRoot = Root.XamlRoot;
+        try
+        {
+            return await dialog.ShowAsync();
+        }
+        finally
+        {
+            activeDialog = null;
+        }
+    }
+
+    internal void ShowOpenError(string message)
+    {
+        if (session is not null && pageCanvas is not null)
+        {
+            ShowRenderError(message);
+            return;
+        }
+        session?.Dispose();
+        session = null;
+        SetLoading(false);
+        Status.Text = message;
+        Source = null;
+        Title = "Sanson PDF";
+    }
+
+    private void ShowRenderError(string message)
+    {
+        RenderError.Message = message;
+        RenderError.IsOpen = true;
+    }
+
+    private void SetLoading(bool loading)
+    {
+        Progress.IsActive = loading;
+        Progress.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+        if (loading) Status.Text = $"Opening {Path.GetFileName(Source)}…";
+    }
+
+    private async void OnOpen(object sender, RoutedEventArgs args)
+    {
+        if (picking || activeDialog is not null || closed) return;
+        picking = true;
+        try
+        {
+            var picker = new FileOpenPicker();
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+            picker.FileTypeFilter.Add(".pdf");
+            var files = await picker.PickMultipleFilesAsync();
+            if (!closed)
+                foreach (var file in files)
+                    app.Open(file.Path, this);
+        }
+        catch (Exception error)
+        {
+            if (!closed) ShowOpenError(error.Message);
+        }
+        finally
+        {
+            picking = false;
+        }
+    }
+
+    internal void RefreshRecentMenu()
+    {
+        RecentMenu.Items.Clear();
+        foreach (var recent in preferences.Recent)
+        {
+            var item = new MenuFlyoutItem { Text = recent.Path };
+            item.Click += (_, _) => app.Open(recent.Path, this);
+            RecentMenu.Items.Add(item);
+        }
+        RecentMenu.IsEnabled = RecentMenu.Items.Count != 0;
+    }
+
+    private void OnDragOver(object sender, DragEventArgs args)
+    {
+        if (args.DataView.Contains(StandardDataFormats.StorageItems))
+            args.AcceptedOperation = DataPackageOperation.Copy;
+    }
+
+    private async void OnDrop(object sender, DragEventArgs args)
+    {
+        if (!args.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        try
+        {
+            var files = await args.DataView.GetStorageItemsAsync();
+            if (closed) return;
+            var pdfs = files.OfType<StorageFile>()
+                .Where(file => file.FileType.Equals(".pdf", StringComparison.OrdinalIgnoreCase)).ToArray();
+            foreach (var file in pdfs) app.Open(file.Path, this);
+            if (pdfs.Length == 0) ShowOpenError("Drop a PDF file to open it.");
+        }
+        catch (Exception error)
+        {
+            if (!closed) ShowOpenError(error.Message);
+        }
+    }
+
+    private async void OnThumbnailContainer(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        var container = args.ItemContainer;
+        if (thumbnailRequests.Remove(container, out var previous)) previous.Cancel();
+        if (container.ContentTemplateRoot is not StackPanel panel || panel.Children[0] is not Image image)
+        {
+            if (!args.InRecycleQueue) args.RegisterUpdateCallback(OnThumbnailContainer);
+            return;
+        }
+
+        image.Source = null;
+        if (closed || args.InRecycleQueue || args.Item is not ThumbnailPage item ||
+            engine is null || document is null) return;
+        if (thumbnails.TryGetValue(item.Index, out var cached))
+        {
+            image.Source = cached;
+            return;
+        }
+
+        using var request = engine.BeginRender(document.Id, item.Index, new RenderOptions.Thumbnail(192));
+        thumbnailRequests[container] = request;
+        try
+        {
+            var bitmap = await request.Render();
+            if (bitmap is null || closed || thumbnailRequests.GetValueOrDefault(container) != request)
+                return;
+
+            var thumbnail = PageCanvas.CreateBitmap(bitmap);
+            image.Source = thumbnail;
+            thumbnails[item.Index] = thumbnail;
+            thumbnailOrder.Enqueue(item.Index);
+            if (thumbnailOrder.Count > 72)
+                thumbnails.Remove(thumbnailOrder.Dequeue());
+            pageCanvas?.UseThumbnail(item.Index, thumbnail);
+        }
+        catch (Exception error)
+        {
+            if (!closed && thumbnailRequests.GetValueOrDefault(container) == request)
+                ShowRenderError(ErrorMessage(error));
+        }
+        finally
+        {
+            if (thumbnailRequests.GetValueOrDefault(container) == request)
+                thumbnailRequests.Remove(container);
+        }
+    }
+
+    private void OnViewChanged(object sender, ScrollViewerViewChangedEventArgs args)
+    {
+        if (!initializedView || closed) return;
+        pageCanvas?.Update(args.IsIntermediate);
+        UpdateNavigation(revealThumbnail: !args.IsIntermediate);
+    }
+
+    private void OnViewportSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (closed) return;
+        if (initializedView) pageCanvas?.Update();
+        else InitializeView();
+    }
+
+    private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args)
+    {
+        if (rasterizationScale == sender.RasterizationScale) return;
+        rasterizationScale = sender.RasterizationScale;
+        pageCanvas?.Update();
+    }
+
+    private void UpdateNavigation(bool revealThumbnail = true)
+    {
+        uint count = document?.PageCount ?? 0;
+        currentPage = pageCanvas?.CurrentPage ?? 0;
+        PageIndicator.Label = count == 0 ? "Go to Page" : $"{currentPage + 1} / {count}";
+        PageIndicator.IsEnabled = count != 0;
+        Previous.IsEnabled = count != 0 && currentPage > 0;
+        Next.IsEnabled = count != 0 && currentPage + 1 < count;
+        if (count == 0 || !revealThumbnail || Thumbnails.SelectedIndex == (int)currentPage) return;
+        Thumbnails.SelectedIndex = (int)currentPage;
+        Thumbnails.ScrollIntoView(Thumbnails.SelectedItem);
+    }
+
+    private void OnPointerWheel(object sender, PointerRoutedEventArgs args)
+    {
+        if (pageCanvas is null || !args.KeyModifiers.HasFlag(VirtualKeyModifiers.Control)) return;
+        var point = args.GetCurrentPoint(Scroller);
+        int delta = point.Properties.MouseWheelDelta;
+        if (delta == 0 || point.Properties.IsHorizontalMouseWheel) return;
+        args.Handled = true;
+        pageCanvas.ZoomTo(pageCanvas.Zoom * MathF.Pow(1.2f, delta / 120f), point.Position.X, point.Position.Y);
+    }
+
+    private void OnThumbnailClick(object sender, ItemClickEventArgs args)
+    {
+        if (args.ClickedItem is ThumbnailPage item) pageCanvas?.GoTo(item.Index);
+    }
+
+    private async void OnGoToPage(object sender, RoutedEventArgs args)
+    {
+        if (document is null || pageCanvas is null) return;
+        var input = new TextBox { Header = $"Page (1–{document.PageCount})", Text = $"{currentPage + 1}" };
+        var dialog = new ContentDialog
+        {
+            Title = "Go to Page",
+            Content = input,
+            PrimaryButtonText = "Go",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary
+        };
+        uint page = currentPage + 1;
+        input.TextChanged += (_, _) =>
+            dialog.IsPrimaryButtonEnabled = uint.TryParse(input.Text, out page) &&
+                page >= 1 && page <= document.PageCount;
+        dialog.Opened += (_, _) =>
+        {
+            input.Focus(FocusState.Programmatic);
+            input.SelectAll();
+        };
+        if (await ShowDialogAsync(dialog) == ContentDialogResult.Primary && !closed)
+            pageCanvas.GoTo(page - 1);
+    }
+
+    private void OnPrevious(object sender, RoutedEventArgs args)
+    {
+        if (currentPage > 0) pageCanvas?.GoTo(currentPage - 1);
+    }
+
+    private void OnNext(object sender, RoutedEventArgs args)
+    {
+        if (document is not null && currentPage + 1 < document.PageCount)
+            pageCanvas?.GoTo(currentPage + 1);
+    }
+
+    private void OnZoomIn(object sender, RoutedEventArgs args) => pageCanvas?.ZoomBy(1.2f);
+    private void OnZoomOut(object sender, RoutedEventArgs args) => pageCanvas?.ZoomBy(1 / 1.2f);
+    private void OnActualSize(object sender, RoutedEventArgs args) => pageCanvas?.GoTo(currentPage, 1);
+    private void OnFitWidth(object sender, RoutedEventArgs args) => pageCanvas?.Fit(currentPage, fitHeight: false);
+    private void OnFitPage(object sender, RoutedEventArgs args) => pageCanvas?.Fit(currentPage, fitHeight: true);
+    private void OnClose(object sender, RoutedEventArgs args) => Close();
+
+    private void OnClosed(object sender, WindowEventArgs args)
+    {
+        closed = true;
+        activeDialog?.Hide();
+        if (xamlRoot is not null) xamlRoot.Changed -= OnXamlRootChanged;
+        if (pageCanvas is not null && Source is not null)
+        {
+            preferences.Remember(Source, new ReadingPosition(currentPage, pageCanvas.Zoom));
+            app.RefreshRecentMenus();
+        }
+        foreach (var request in thumbnailRequests.Values) request.Cancel();
+        thumbnailRequests.Clear();
+        pageCanvas?.Dispose();
+        session?.Dispose();
+    }
+
+    private static string ErrorMessage(Exception error) =>
+        error is SansonException.OperationFailed operation ? operation.message : error.Message;
+}

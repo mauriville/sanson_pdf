@@ -9,6 +9,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("Generated Windows and macOS icons in assets/app-icon/");
         }
         Some("bundle-windows") => bundle::windows()?,
+        Some("windows-core") => {
+            let script =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/build-windows-core.ps1");
+            let status = Command::new("powershell.exe")
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                .arg(script)
+                .status()?;
+            if !status.success() {
+                return Err(format!("Windows core build failed: {status}").into());
+            }
+        }
         Some(command @ ("apple" | "mac-app" | "mac-release" | "bundle-mac")) => {
             let release = matches!(command, "mac-release" | "bundle-mac");
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -56,6 +67,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             eprintln!("Usage: cargo run -p xtask -- icons");
             eprintln!("Usage: cargo run -p xtask -- mac-release");
             eprintln!("Usage: cargo run -p xtask -- bundle-windows");
+            eprintln!("Usage: cargo run -p xtask -- windows-core");
             eprintln!("Usage: cargo run -p xtask -- apple");
             eprintln!("Usage: cargo run -p xtask -- mac-app");
             eprintln!("Usage: cargo run -p xtask -- gen-form-fixture");

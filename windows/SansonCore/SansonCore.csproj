@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="Generated\*.dll" Link="%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CheckBindings" BeforeTargets="PrepareForBuild" Condition="!Exists('Generated\sanson_ffi.cs') Or !Exists('Generated\sanson_ffi.dll') Or !Exists('Generated\pdfium.dll')">
+    <Error Text="Build the Windows core first: cargo run --locked -p xtask -- windows-core" />
+  </Target>
+</Project>

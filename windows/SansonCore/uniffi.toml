@@ -1,0 +1,4 @@
+[bindings.csharp]
+namespace = "Sanson.Core"
+access_modifier = "public"
+global_methods_class_name = "PdfWorkspace"

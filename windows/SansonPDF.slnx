@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="SansonCore/SansonCore.csproj" />
+  <Project Path="SansonCore.Tests/SansonCore.Tests.csproj" />
+  <Project Path="SansonPDF/SansonPDF.csproj" />
+</Solution>
