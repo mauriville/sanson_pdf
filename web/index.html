@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Read, edit, and sign PDFs locally with Sanson PDF for macOS and Windows.">
+  <link rel="icon" href="../assets/app-icon/sanson.svg" type="image/svg+xml">
+  <title>Sanson PDF</title>
+  <script>
+    try {
+      const theme = localStorage.getItem("sanson-theme");
+      if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+    } catch {}
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <noscript>Sanson PDF downloads and install instructions: <a href="https://github.com/mauriville/sanson_pdf/tree/main/releases">release folder</a>.</noscript>
+  <script type="module" src="/main.tsx"></script>
+</body>
+</html>

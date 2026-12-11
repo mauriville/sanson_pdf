@@ -1,243 +1,76 @@
 # Sanson PDF
 
-A native PDF desk with a shared Rust/PDFium core, a SwiftUI app on macOS, and a WinUI 3 app
-on Windows. Release artifacts package these native apps.
+Read, edit, and sign PDFs locally on **macOS** and **Windows**. Sanson PDF is a free, open-source desktop app built around a shared Rust and PDFium engine.
 
-## Native Windows viewer (WinUI 3, x64)
+**[Download](https://github.com/mauriville/sanson_pdf/releases/latest)** · **[Website](https://mauriville.github.io/sanson_pdf/)** · **[Release folder](releases/)** · **[Developer guide](DEVELOPMENT.md)**
 
-### Install for personal use
+![Sanson PDF in macOS dark mode, showing a studio guide with page thumbnails and a draft watermark](screenshots/macos/viewer.png)
 
-After setting up the build prerequisites below, run:
+[See form filling on macOS](screenshots/macos/form.png) · [See Sanson PDF on Windows](screenshots/windows-m0.png)
 
-```powershell
-cargo run --locked -p xtask -- windows-install
+## What you can do
+
+- **Read and organize:** browse page thumbnails, zoom, reorder, rotate, extract, merge, and split pages.
+- **Fill and sign:** edit interactive fields, flatten forms, and save reusable visual signatures.
+- **Prepare and export:** preview crops, watermarks, and page numbers; convert images into PDFs; or export pages and text.
+- **Protect and repair:** open password-protected PDFs, protect or unlock copies, and run repair tools. Encrypted documents open read-only.
+
+Visual signatures are image stamps. They do not certify a PDF or provide cryptographic identity verification.
+
+## Install
+
+| Platform | Download | Install |
+| --- | --- | --- |
+| macOS 14+ (Apple Silicon and Intel) | [Universal DMG](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-mac-universal.dmg) | Open the DMG and drag **Sanson PDF** to **Applications**. If Gatekeeper blocks the ad-hoc signed app, go to **System Settings → Privacy & Security → Open Anyway**. |
+| Windows x64 | [Portable ZIP](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-win-x64.zip) | Extract the entire folder, then run `sanson-pdf.exe`. Windows may show a SmartScreen prompt because the app is unsigned. |
+
+See the [release folder](releases/) for checksum verification and the optional Windows Start menu and **Open with** setup. The binaries checked into that folder use Git LFS; the download links above do not require it.
+
+## Build from source
+
+### macOS
+
+Install Xcode 26 or later, XcodeGen (`brew install xcodegen`), and stable Rust.
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+./scripts/get-pdfium.sh
+make run PDF=test-files/sample.pdf
 ```
 
-This builds a self-contained copy under `target\bundle\Sanson PDF` and installs it for the
-current Windows user. Launch **Sanson PDF** from Start or select it in Explorer's **Open with**.
-To set it up on another Windows PC, copy the entire bundle folder there, open PowerShell in
-that folder, and run the command below. The second PC does not need the .NET SDK or Rust.
+Run `make test` for the Rust and macOS tests, or `make xcode` to open the generated project.
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\register.ps1
-```
+### Windows
 
-Run the same command from a newer bundle to update, with Sanson PDF closed. To remove it,
-pass `-Uninstall` to `register.ps1`. Settings and signatures are kept. To build the portable
-folder without installing it locally, use `cargo run --locked -p xtask -- windows-app`.
-
-### Build and test
-
-Install the Rust MSVC toolchain and Windows SDK listed below, plus the .NET 10 SDK.
-Generate the C# UniFFI bindings and start the unpackaged viewer:
+Install stable Rust with the MSVC toolchain, the Windows SDK, and .NET 10.
 
 ```powershell
 .\scripts\get-pdfium.ps1
 cargo install uniffi-bindgen-cs --locked --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag v0.12.1+v0.32.2
 cargo run --locked -p xtask -- windows-core
 dotnet run --project windows/SansonPDF -- .\test-files\sample.pdf
-dotnet test windows/SansonCore.Tests
 ```
 
-Omit the PDF argument to launch with an Open dialog. The app supports continuous scrolling,
-thumbnails, password-protected PDFs, drag and drop, Recent files, and per-file page and zoom
-restoration. Use Ctrl+mouse wheel or a pinch gesture to zoom, and Ctrl+G to jump to a page.
-Open `windows/SansonPDF.slnx` in Visual Studio after generating the core, or build it with
-`dotnet build windows/SansonPDF.slnx`.
-
-- The menus, file name, and Mac-style action buttons share one title bar: File / Edit / Page /
-  View / Form on the left, the file name centered, and Signatures, **Page Actions** (rotate,
-  insert, delete), Remove Password for encrypted PDFs, and a Page Appearance toggle on the right.
-  Navigation and zoom live in a floating pill at the bottom of the page:
-  prev/next, page number, zoom out, zoom percentage with Actual Size / Fit Width / Fit Page,
-  and zoom in. The pill switches to Cancel / Place Signature while positioning a signature and
-  to Cancel / Apply while previewing watermark, page numbers, or crop.
-- Right-click a thumbnail for rotate, delete, extract, insert, or split after that page.
-- The panel button at the far left hides or shows the thumbnail sidebar, like **View → Show
-  Sidebar** (Ctrl+Shift+L). The choice is remembered. Page Appearance opens with Ctrl+Shift+A.
-- The **Page** menu rotates, deletes, extracts and inserts pages. Ctrl- or Shift-click to select
-  thumbnails, then drag them to reorder. **Edit** provides undo and redo. Use Ctrl+S to save or
-  Ctrl+Shift+S to save as. Encrypted PDFs open read-only.
-- Fill forms directly on the page. **Form** offers form highlighting, flattening, and drawing
-  or importing reusable visual signatures. Drag a signature preview to position it, resize it
-  with the corner handle, and press Enter to place it or Escape to cancel.
-- **View → Page Appearance** previews watermark, page numbering, and crop changes. Apply is
-  undoable; Export Copy leaves the document unchanged. **File** offers conversion, password,
-  repair, and standalone tools; **Page** offers splitting.
-
-## macOS setup
-
-Install Xcode 26 or later, XcodeGen (`brew install xcodegen`), and Rust stable.
-Then install PDFium and run the app:
+## Command-line tools
 
 ```sh
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
-./scripts/get-pdfium.sh
-make run
-```
-
-### Shared Swift bridge
-
-`crates/sanson-ffi` exposes the shared Rust PDF engine to Swift through UniFFI.
-Generate the local `apple/SansonCore` Swift package binaries and run its smoke test:
-
-```sh
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
-./scripts/get-pdfium.sh
-cargo run -p xtask -- apple
-swift test --package-path apple/SansonCore
-```
-
-The package targets macOS 14 and later. The smoke test uses the repository's
-PDFium library and sample PDF.
-
-To build the native SwiftUI app, install XcodeGen (`brew install
-xcodegen`) and run:
-
-```sh
-make run
-make run PDF="/path/to/a PDF.pdf"
-```
-
-Launching without a file opens a PDF picker. Use `make test` to run the Rust
-and macOS tests, or `make xcode` to open the generated project.
-
-The Mac app supports thumbnails, zoom, page editing, and form filling with undo and redo.
-Use the thumbnail sidebar to select, reorder, rotate, delete, or extract pages,
-or use the Page menu to insert another PDF. Encrypted documents open read-only.
-Click a form field to fill it in, or use the Form menu to flatten the form.
-Use **Form → Signatures…** to draw or import a signature and save it to your
-local library. Drag the preview or its bottom-right handle, then press Return
-to place it or Escape to cancel. Placement is undoable.
-Open **View → Page Appearance** (⌥⌘I) to preview and apply crop, page numbers,
-or a watermark. Apply is undoable, and Export Copy leaves the open document unchanged.
-Use ⌘1, ⌘2, and ⌘3 to switch between the Watermark, Numbers, and Crop tabs.
-Find format conversion, passwords, and repair in **File** and splitting in **Page**.
-Exports include any unsaved document edits. **Sanson PDF → Settings…** controls zoom defaults,
-form highlights, thumbnail size, and the signature library folder.
-
-## App icons
-
-The editable SVG sources and generated platform icons live in `assets/app-icon/`. Regenerate
-the Windows `.ico` and macOS `.icns` files with:
-
-```sh
-cargo run -p xtask -- icons
-```
-
-The Windows icon is embedded in the executable at build time. The macOS bundle includes the
-`.icns` asset.
-
-## Release bundles
-
-macOS and Windows downloads and instructions are in [`releases/`](releases/).
-On macOS, use `make release` to stage a DMG and checksum there for Git LFS.
-On Windows, use `cargo run --locked -p xtask -- release` to stage the x64 ZIP and checksum.
-
-For local use on macOS, build the universal Release app and ad-hoc signed DMG:
-
-```sh
-./scripts/get-pdfium.sh
-make dmg
-```
-
-The DMG is `target/bundle/Sanson-PDF-<version>-mac-universal.dmg`. It contains the
-SwiftUI app for Apple Silicon and Intel, bundled PDFium, and an Applications shortcut. It is
-ad-hoc signed and is not notarized, so downloaded copies will require Gatekeeper approval.
-
-On Windows, run `cargo run --locked -p xtask -- windows-release` to build
-`target/bundle/Sanson-PDF-<version>-win-x64.zip`. To build and install the native WinUI app
-for the current user, run `cargo run --locked -p xtask -- windows-install`.
-
-The workflow uploads the native Mac DMG and a Windows x64 ZIP containing the self-contained
-WinUI app plus its per-user `register.ps1` installer. Pushing a `v<version>` tag that matches
-the workspace version also publishes both bundles and their SHA-256 checksums to
-[GitHub Releases](https://github.com/mauriville/sanson_pdf/releases). The
-[website](https://mauriville.github.io/sanson_pdf/) links to the latest stable release.
-Neither platform artifact is currently code-signed for public distribution.
-
-## Development checks
-
-```sh
-cargo fmt --check -p sanson-core -p sanson-ffi -p sanson-cli -p xtask
-cargo clippy --locked --all-targets -p sanson-core -p sanson-ffi -p sanson-cli -p xtask -- -D warnings
-cargo test --locked -p sanson-core -p sanson-ffi -p sanson-cli -p xtask
-```
-
-CI checks the Rust core and native Windows app on Windows, and the Rust core and native Mac app
-on macOS. Run the native app on the platform you are changing when possible.
-
-## Viewer (M1)
-
-The viewer continuously scrolls through virtualized PDF pages. It renders nearby pages at
-screen resolution, uses compact thumbnails while full pages load, and evicts page textures
-outside the viewport. The left sidebar provides page thumbnails and recently opened files.
-
-- Open with the file picker, a command-line path, or drag a PDF into the window.
-- Zoom with the toolbar, Ctrl/⌘ + mouse wheel, trackpad pinch, or Ctrl/⌘ + `+` / `-`.
-- Ctrl/⌘ + `0` resets zoom; Ctrl/⌘ + `1` fits width; Ctrl/⌘ + `2` fits the page.
-- Password-protected documents prompt for a password. Passwords are not stored.
-- `test-files/multipage-220.pdf` is a small synthetic long-document fixture used by the
-  core smoke test.
-
-## Page operations (M2)
-
-- Select one page, Ctrl/⌘-click to toggle pages, or Shift-click to select a range.
-- Rotate or delete the current selection. Drag a thumbnail (or selected group) onto another
-  thumbnail to move pages.
-- Extract a one-based page range such as `1-3, 5`; merge another PDF at the start, end, or
-  after the current page.
-- Save and Save As are available from the toolbar. Ctrl/⌘+S saves; Ctrl/⌘+Shift+S opens
-  Save As. Unsaved page edits prompt before opening another PDF or closing the window.
-
-Opened PDFs are backed by in-memory bytes so the app can atomically replace the source file
-on Windows. This uses additional memory approximately equal to the PDF file size.
-
-## Visual signatures (M4)
-
-- Import a PNG or JPEG signature image, or choose a saved stamp from the operations toolbar.
-- Choose **Remove white…** to turn a near-white background into soft transparency before saving
-  the stamp. This is an image edit, not a digital-signature operation.
-- Drag across a page to size the stamp without changing its aspect ratio. Press Enter to place
-  it, or Esc to cancel; save the PDF to keep the image stamp.
-- Imported stamps are stored in the Sanson PDF signatures data folder for reuse.
-
-Signatures are visual image stamps only. They do not certify a PDF or provide cryptographic
-identity, tamper detection, or certificate-based signing.
-
-## PDF tools and CLI (M5)
-
-Open **Tools…** in the operations toolbar to split the current document, convert pages to PNG,
-combine images into an A4 PDF, protect or unlock a copy, add page numbers or a DRAFT watermark,
-crop pages, repair a PDF, or export plain text / Markdown. Tool outputs are saved separately so
-the open source file is not silently replaced. The UI currently uses practical defaults:
-150 DPI, A4 image-to-PDF pages, a DRAFT watermark, and 24 pt crop margins.
-
-The `sanson-cli` binary exposes the same batch operations plus additional options:
-
-```powershell
-cargo run -p sanson-cli -- split input.pdf .\pages
-cargo run -p sanson-cli -- images-to-pdf .\scan-*.jpg --output scans.pdf --fit a4
-cargo run -p sanson-cli -- page-numbers input.pdf numbered.pdf --position bottom-right
-cargo run -p sanson-cli -- watermark input.pdf marked.pdf --text CONFIDENTIAL --opacity 0.2
 cargo run -p sanson-cli -- text input.pdf extracted.md --format markdown
+cargo run -p sanson-cli -- page-numbers input.pdf numbered.pdf --position bottom-right
+cargo run -p sanson-cli -- --help
 ```
 
-Protect and unlock prompt for passwords without echoing them. For scripted use, pass
-`--password-stdin`; passwords are never accepted as command-line arguments. The CLI also
-includes `merge`, `to-images`, `crop`, and `repair` subcommands; run
-`cargo run -p sanson-cli -- --help` for the complete option list.
+## Project layout
 
-## Glass screenshots
+| Path | Purpose |
+| --- | --- |
+| `crates/` | Rust PDF engine, PDFium integration, CLI, and UniFFI bindings |
+| `apple/` | SwiftUI app and Swift bindings |
+| `windows/` | WinUI 3 app and C# bindings |
+| `xtask/` | Build and release packaging tools |
+| `web/` → `docs/` | React and TypeScript site, published from `main` by GitHub Pages |
 
-Windows 11 M0 capture:
+Run `make site` with Node.js 22.12 or newer to build the website. Commit changes to `web/` with the regenerated `docs/` files. See the [developer guide](DEVELOPMENT.md) for detailed build, test, and release commands.
 
-![Sanson PDF showing the first page and frosted zoom pill](screenshots/windows-m0.png)
+## License
 
-The macOS capture will be added after the app is run and verified on macOS.
-
-## PDFium licensing
-
-PDFium is downloaded separately into the ignored `vendor/pdfium/` directory. Sanson PDF does
-not redistribute the binary from the source repository. The download scripts pin build 8125,
-the PDFium API version targeted by the initial `pdfium-render` dependency.
+Sanson PDF is [MIT licensed](LICENSE). App bundles include the [PDFium](https://pdfium.googlesource.com/pdfium/+/refs/heads/main/LICENSE) runtime.
