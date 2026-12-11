@@ -153,7 +153,7 @@ The workflow uploads the native Mac DMG and a Windows x64 ZIP containing the sel
 WinUI app plus its per-user `register.ps1` installer. Pushing a `v<version>` tag that matches
 the workspace version also publishes both bundles and their SHA-256 checksums to
 [GitHub Releases](https://github.com/mauriville/sanson_pdf/releases). The
-[website](https://sansonpdf.mauriciovillegas.com) links to the latest stable release.
+[website](https://mauriville.github.io/sanson_pdf/) links to the latest stable release.
 Neither platform artifact is currently code-signed for public distribution.
 
 ## Development checks
