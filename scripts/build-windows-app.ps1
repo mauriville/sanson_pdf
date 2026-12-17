@@ -29,7 +29,7 @@ if ($InstallerName) {
     }
     if (!$iscc) { throw "Install Inno Setup 6 to build the Windows installer." }
 }
-& (Join-Path $PSScriptRoot "build-windows-core.ps1")
+& (Join-Path $PSScriptRoot "build-windows-core.ps1") -WithCli
 try {
     dotnet publish $project -c Release -r win-x64 --self-contained true -o $stage @versionArgs
     if ($LASTEXITCODE -ne 0) { throw "WinUI publish failed." }
@@ -42,15 +42,25 @@ try {
     foreach ($file in @("App.xbf", "MainWindow.xbf", "sanson-pdf.pri")) {
         Copy-Item -LiteralPath (Join-Path $buildOutput $file) -Destination $stage -Force
     }
-    foreach ($file in @("sanson-pdf.exe", "sanson_ffi.dll", "pdfium.dll", "coreclr.dll", "Microsoft.UI.Xaml.dll")) {
+    foreach ($file in @("sanson-pdf.exe", "sanson_ffi.dll", "pdfium.dll", "Microsoft.UI.Xaml.dll")) {
         if (!(Test-Path -LiteralPath (Join-Path $stage $file))) { throw "Publish is missing $file." }
     }
-    Push-Location $root
-    try {
-        cargo build --locked -p sanson-cli --release --target x86_64-pc-windows-msvc --target-dir target
-        if ($LASTEXITCODE -ne 0) { throw "sanson-cli build failed." }
-    } finally {
-        Pop-Location
+    if (Test-Path -LiteralPath (Join-Path $stage "coreclr.dll")) {
+        throw "Expected a Native AOT publish, but found coreclr.dll."
+    }
+
+    $supportedLocales = @("en-US", "es-ES", "es-MX")
+    foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File) {
+        if ($file.Extension -eq ".pdb" -or
+            (($file.Extension -eq ".mui" -or $file.Name -like "*.resources.dll") -and
+                $file.DirectoryName -ne $stage -and $file.Directory.Name -notin $supportedLocales)) {
+            Remove-Item -LiteralPath $file.FullName
+        }
+    }
+    foreach ($directory in Get-ChildItem -LiteralPath $stage -Directory) {
+        if (!(Get-ChildItem -LiteralPath $directory.FullName -Force)) {
+            Remove-Item -LiteralPath $directory.FullName
+        }
     }
     $cliDir = Join-Path $stage "bin"
     New-Item -ItemType Directory -Path $cliDir | Out-Null

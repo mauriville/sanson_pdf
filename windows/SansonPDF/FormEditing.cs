@@ -155,7 +155,7 @@ public sealed partial class MainWindow
             Foreground = FieldInk,
             VerticalContentAlignment = VerticalAlignment.Center
         };
-        choice.ItemsSource = field.Options.Select(option => option.Label).ToArray();
+        choice.ItemsSource = field.Options.Select(option => (object)option.Label).ToList();
         choice.SelectedIndex = Array.FindIndex(field.Options, option => option.Selected);
         choice.SelectionChanged += (_, _) =>
         {

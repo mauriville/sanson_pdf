@@ -35,7 +35,7 @@ public sealed partial class MainWindow
 
     private static ComboBox Choice(string label, params object[] choices) => new()
     {
-        Header = label, ItemsSource = choices, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch
+        Header = label, ItemsSource = choices.ToList(), SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch
     };
     private static NumberBox Number(string label, double value, double min, double max) => new()
     {

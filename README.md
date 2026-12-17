@@ -44,7 +44,8 @@ Run `make test` for the Rust and macOS tests, or `make xcode` to open the genera
 
 ### Windows
 
-Install stable Rust with the MSVC toolchain, the Windows SDK, and .NET 10.
+Install stable Rust with the MSVC toolchain, Visual Studio's **Desktop development with C++**
+workload (including the Windows SDK), and the latest patched .NET 10 SDK.
 
 ```powershell
 .\scripts\get-pdfium.ps1

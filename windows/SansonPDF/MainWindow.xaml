@@ -155,7 +155,7 @@
                     <DataTemplate>
                         <StackPanel Margin="4" Spacing="4">
                             <Image Height="112" Stretch="Uniform" />
-                            <TextBlock Text="{Binding Label}" HorizontalAlignment="Center" />
+                            <TextBlock HorizontalAlignment="Center" />
                         </StackPanel>
                     </DataTemplate>
                 </ListView.ItemTemplate>

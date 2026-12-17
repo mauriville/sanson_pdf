@@ -1,3 +1,5 @@
+param([switch]$WithCli)
+
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $generator = Get-Command uniffi-bindgen-cs -ErrorAction SilentlyContinue
@@ -12,8 +14,10 @@ if (!(Test-Path $pdfium)) {
 
 Push-Location $root
 try {
-    cargo build --locked -p sanson-ffi --lib --release --target x86_64-pc-windows-msvc --target-dir target
-    if ($LASTEXITCODE -ne 0) { throw "sanson-ffi build failed." }
+    $packages = @("-p", "sanson-ffi", "--lib")
+    if ($WithCli) { $packages = @("-p", "sanson-ffi", "-p", "sanson-cli") }
+    cargo build --locked @packages --release --target x86_64-pc-windows-msvc --target-dir target
+    if ($LASTEXITCODE -ne 0) { throw "Windows Rust build failed." }
 
     $library = Join-Path $root "target/x86_64-pc-windows-msvc/release/sanson_ffi.dll"
     $output = Join-Path $root "windows/SansonCore/Generated"

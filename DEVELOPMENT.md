@@ -25,7 +25,8 @@ build just the unpacked portable folder.
 
 ### Build and test
 
-Install the Rust MSVC toolchain and Windows SDK listed below, plus the .NET 10 SDK.
+Install the Rust MSVC toolchain, Visual Studio's **Desktop development with C++**
+workload (including the Windows SDK), and the latest patched .NET 10 SDK.
 Generate the C# UniFFI bindings and start the unpackaged viewer:
 
 ```powershell
@@ -150,7 +151,8 @@ and regenerate the two PNGs with `cargo run --locked -p xtask -- dmg-background`
 Install Inno Setup 6 for Windows packaging (`winget install --id JRSoftware.InnoSetup --scope user`).
 Run `cargo run --locked -p xtask -- windows-release` to build `Sanson-PDF-<version>-win-x64-setup.exe`
 and `Sanson-PDF-<version>-win-x64.zip` under `target/bundle/`. Both include the
-self-contained WinUI app, `bin\sanson-cli.exe`, and PDFium.
+self-contained Native AOT WinUI app, `bin\sanson-cli.exe`, and PDFium. The
+bundled WinUI resources cover English (US) and Spanish (Spain and Mexico).
 
 The workflow uploads the native Mac DMG, Windows per-user installer, and portable ZIP.
 Pushing a `v<version>` tag that matches the workspace version publishes all three

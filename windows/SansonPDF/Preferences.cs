@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace SansonPDF;
 
@@ -6,6 +8,10 @@ internal sealed record ReadingPosition(uint Page, float Zoom);
 internal sealed record RecentDocument(string Path, ReadingPosition Position);
 internal sealed record ViewerSettings(bool FitWidth = true, bool HighlightFields = true,
     bool ShowSidebar = true, int ThumbnailWidth = 110, string? SignatureFolder = null);
+
+[JsonSerializable(typeof(List<RecentDocument>))]
+[JsonSerializable(typeof(ViewerSettings))]
+internal sealed partial class PreferencesJsonContext : JsonSerializerContext;
 
 internal sealed class Preferences
 {
@@ -21,7 +27,8 @@ internal sealed class Preferences
     {
         try
         {
-            documents = JsonSerializer.Deserialize<List<RecentDocument>>(File.ReadAllText(FilePath)) ?? [];
+            documents = JsonSerializer.Deserialize(
+                File.ReadAllText(FilePath), PreferencesJsonContext.Default.ListRecentDocument) ?? [];
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -29,7 +36,8 @@ internal sealed class Preferences
         }
         try
         {
-            var settings = JsonSerializer.Deserialize<ViewerSettings>(File.ReadAllText(SettingsPath));
+            var settings = JsonSerializer.Deserialize(
+                File.ReadAllText(SettingsPath), PreferencesJsonContext.Default.ViewerSettings);
             if (settings is not null)
                 Settings = settings with { ThumbnailWidth = Math.Clamp(settings.ThumbnailWidth, 80, 140) };
         }
@@ -41,7 +49,7 @@ internal sealed class Preferences
 
     public void UpdateSettings(ViewerSettings settings)
     {
-        WriteJson(SettingsPath, settings);
+        WriteJson(SettingsPath, settings, PreferencesJsonContext.Default.ViewerSettings);
         Settings = settings;
     }
 
@@ -59,7 +67,7 @@ internal sealed class Preferences
 
         try
         {
-            WriteJson(FilePath, documents);
+            WriteJson(FilePath, documents, PreferencesJsonContext.Default.ListRecentDocument);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -67,13 +75,13 @@ internal sealed class Preferences
         }
     }
 
-    private static void WriteJson<T>(string path, T data)
+    private static void WriteJson<T>(string path, T data, JsonTypeInfo<T> typeInfo)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(data));
+            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(data, typeInfo));
             File.Move(temporaryPath, path, overwrite: true);
         }
         finally { File.Delete(temporaryPath); }

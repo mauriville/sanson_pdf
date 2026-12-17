@@ -36,7 +36,7 @@ public sealed partial class MainWindow
         {
             Directory.CreateDirectory(SignatureFolder);
             string[] files = Directory.GetFiles(SignatureFolder, "*.png").Order().ToArray();
-            var list = new ListView { ItemsSource = files.Select(SignatureName).ToArray(), MaxHeight = 240 };
+            var list = new ListView { ItemsSource = files.Select(file => (object)SignatureName(file)).ToList(), MaxHeight = 240 };
             var import = new Button { Content = "Import image…" };
             var draw = new Button { Content = "Draw signature…" };
             var rename = new Button { Content = "Rename…", IsEnabled = false };

@@ -140,8 +140,9 @@ public sealed partial class MainWindow : Window
             page => thumbnails.GetValueOrDefault(page), ShowRenderError);
         pageCanvas.Overlay = BuildPageOverlay;
         pageCanvas.Appearance = BuildAppearancePreview;
+        // WinUI's ItemsSource needs an object collection it can project through WinRT.
         Thumbnails.ItemsSource = Enumerable.Range(0, checked((int)info.PageCount))
-            .Select(index => new ThumbnailPage((uint)index)).ToArray();
+            .Select(index => (object)new ThumbnailPage((uint)index)).ToList();
         if (info.Encrypted)
             Title = $"{Path.GetFileName(Source)} (read-only) — Sanson PDF";
         SetLoading(false);
@@ -374,14 +375,16 @@ public sealed partial class MainWindow : Window
     {
         var container = args.ItemContainer;
         if (thumbnailRequests.Remove(container, out var previous)) previous.Cancel();
-        if (container.ContentTemplateRoot is not StackPanel panel || panel.Children[0] is not Image image)
+        if (container.ContentTemplateRoot is not StackPanel panel ||
+            panel.Children[0] is not Image image || panel.Children[1] is not TextBlock label)
         {
             if (!args.InRecycleQueue) args.RegisterUpdateCallback(OnThumbnailContainer);
             return;
         }
 
-        if (closed || args.InRecycleQueue || args.Item is not ThumbnailPage item ||
-            engine is null || document is null)
+        var item = args.InRecycleQueue ? null : args.Item as ThumbnailPage;
+        label.Text = item?.Label ?? "";
+        if (closed || item is null || engine is null || document is null)
         {
             image.Source = null;
             return;
