@@ -18,6 +18,10 @@ to install for your account without administrator rights. Setup adds Sanson PDF 
 To uninstall, select **Sanson PDF** in **Settings → Apps**. Settings and signatures are kept.
 Windows may show a SmartScreen prompt because Setup is unsigned.
 
+To make Sanson PDF the default for `.pdf` files, select the option on Setup’s final screen,
+or open **File → Settings → Make Default…** in the installed app. In Windows Settings,
+choose **Sanson PDF** for `.pdf`.
+
 For portable use, extract the entire [ZIP](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-win-x64.zip)
 and run `sanson-pdf.exe`. The CLI is in `bin\sanson-cli.exe`.
 

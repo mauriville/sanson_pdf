@@ -76,6 +76,7 @@ Root: HKCU; Subkey: "Software\Classes\{#ProgId}\shell\open\command"; ValueType: 
 
 [Run]
 Filename: "{app}\sanson-pdf.exe"; Description: "Launch Sanson PDF"; Flags: postinstall nowait skipifsilent
+Filename: "ms-settings:defaultapps?registeredAppUser=Sanson%20PDF%20%28WinUI%29"; Description: "Make Sanson PDF my default PDF app"; Flags: postinstall shellexec nowait skipifsilent unchecked
 
 [Code]
 const

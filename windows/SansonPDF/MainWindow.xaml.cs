@@ -329,8 +329,46 @@ public sealed partial class MainWindow : Window
         thumbnails.SelectedIndex = current.ThumbnailWidth < 100 ? 0 : current.ThumbnailWidth > 125 ? 2 : 1;
         var folder = new TextBox { Header = "Signature library folder", Text = current.SignatureFolder ?? "",
             PlaceholderText = DefaultSignatureFolder };
-        if (!await ConfirmAsync("Settings", Fields(zoom, highlight, thumbnails, folder), "Save") ||
-            !await CommitFormEditsAsync()) return;
+        var defaultStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var makeDefault = new Button { Content = "Make Default…" };
+        makeDefault.Click += async (_, _) =>
+        {
+            try
+            {
+                if (!await DefaultPdfApp.OpenSettingsAsync())
+                    defaultStatus.Text = "Couldn't open Windows Settings. Go to Settings → Apps → Default apps and search for .pdf.";
+            }
+            catch (Exception error)
+            {
+                defaultStatus.Text = $"Couldn't open Windows Settings: {ErrorMessage(error)}";
+            }
+        };
+
+        void RefreshDefaultStatus()
+        {
+            bool isDefault = DefaultPdfApp.IsDefault();
+            bool canSetDefault = !isDefault && DefaultPdfApp.IsRegistered();
+            defaultStatus.Text = isDefault ? "Sanson PDF is your default PDF app."
+                : canSetDefault ? "Choose Sanson PDF for .pdf in Windows Settings."
+                : "Install Sanson PDF with Setup to make it your default PDF app.";
+            makeDefault.Visibility = canSetDefault ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void OnSettingsActivated(object sender, WindowActivatedEventArgs args)
+        {
+            if (args.WindowActivationState != WindowActivationState.Deactivated) RefreshDefaultStatus();
+        }
+
+        RefreshDefaultStatus();
+        Activated += OnSettingsActivated;
+        bool save;
+        try
+        {
+            save = await ConfirmAsync("Settings", Fields(zoom, highlight, thumbnails, folder,
+                new TextBlock { Text = "Default PDF app" }, defaultStatus, makeDefault), "Save");
+        }
+        finally { Activated -= OnSettingsActivated; }
+        if (!save || !await CommitFormEditsAsync()) return;
         try
         {
             string? location = string.IsNullOrWhiteSpace(folder.Text) ? null : Path.GetFullPath(folder.Text.Trim());

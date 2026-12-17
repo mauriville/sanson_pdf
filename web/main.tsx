@@ -91,6 +91,7 @@ function Download() {
         <h2>Windows</h2><p>Windows x64 · No admin rights required</p>
         <a className="action" href={`${releases}/download/Sanson-PDF-win-x64-setup.exe`}>Download installer</a>
         <ol><li>Run Setup. Windows may show a SmartScreen prompt because the installer is unsigned.</li><li>Open Sanson PDF from Start. Setup also includes <code>sanson-cli</code>.</li></ol>
+        <p>To make Sanson PDF the default for <code>.pdf</code>, select the option at the end of Setup or choose <strong>File → Settings → Make Default…</strong> in the installed app, then confirm in Windows Settings.</p>
         <p><a href={`${releases}/download/Sanson-PDF-win-x64.zip`}>Portable ZIP</a> · Extract the entire ZIP and run <code>sanson-pdf.exe</code>.</p>
       </section>
     </div>
