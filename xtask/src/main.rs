@@ -15,7 +15,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         #[cfg(target_os = "macos")]
         Some("dmg-background") => generate_dmg_background()?,
         Some(
-            command @ ("windows-core" | "windows-app" | "windows-install" | "windows-release"),
+            command @ ("windows-core" | "windows-app" | "windows-installer" | "windows-install"
+            | "windows-release"),
         ) => {
             #[cfg(windows)]
             build_windows(command)?;
@@ -97,6 +98,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             eprintln!("Usage: cargo run -p xtask -- release");
             eprintln!("Usage: cargo run -p xtask -- windows-core");
             eprintln!("Usage: cargo run -p xtask -- windows-app");
+            eprintln!("Usage: cargo run -p xtask -- windows-installer");
             eprintln!("Usage: cargo run -p xtask -- windows-install");
             eprintln!("Usage: cargo run -p xtask -- windows-release");
             eprintln!("Usage: cargo run -p xtask -- apple");
@@ -139,6 +141,12 @@ fn build_windows(command: &str) -> Result<(), Box<dyn Error>> {
     }
     if matches!(command, "windows-release" | "release") {
         build.arg("-ArchiveName").arg(release::artifact_name());
+    }
+    if matches!(
+        command,
+        "windows-installer" | "windows-install" | "windows-release" | "release"
+    ) {
+        build.arg("-InstallerName").arg(release::installer_name());
     }
     let status = build.status()?;
     if !status.success() {

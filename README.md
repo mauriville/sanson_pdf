@@ -22,9 +22,9 @@ Visual signatures are image stamps. They do not certify a PDF or provide cryptog
 | Platform | Download | Install |
 | --- | --- | --- |
 | macOS 14+ (Apple Silicon and Intel) | [Universal DMG](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-mac-universal.dmg) | Open the DMG, drag **Sanson PDF** to **Applications**, then launch it from there. If macOS blocks the first launch, dismiss the alert and choose **System Settings → Privacy & Security → Open Anyway**. |
-| Windows x64 | [Portable ZIP](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-win-x64.zip) | Extract the entire folder, then run `sanson-pdf.exe`. Windows may show a SmartScreen prompt because the app is unsigned. |
+| Windows x64 | [Installer](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-win-x64-setup.exe) · [Portable ZIP](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-win-x64.zip) | Run Setup to install for your account without admin rights. Windows may show a SmartScreen prompt because the installer is unsigned. |
 
-See the [release folder](releases/) for checksum verification and the optional Windows Start menu and **Open with** setup. The binaries checked into that folder use Git LFS; the download links above do not require it.
+See the [release folder](releases/) for installation and checksum verification. The binaries checked into that folder use Git LFS; the download links above do not require it.
 
 On macOS, choose **Sanson PDF → Settings → Make Default…** to open PDFs in Sanson PDF by default. You can also select a PDF in Finder and choose **Get Info → Open with → Sanson PDF → Change All…**.
 

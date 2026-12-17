@@ -12,19 +12,19 @@ To verify a download, put the `.dmg` and its `.dmg.sha256` file in the same dire
 
 ## Windows
 
-The [Windows downloads](windows/) are portable ZIPs for x64 Windows. Extract the
-entire ZIP, then launch `sanson-pdf.exe`. The app is unsigned, so Windows may
-show a SmartScreen prompt. To add a Start menu shortcut and register the app
-with **Open with** for your account, run this from the extracted folder:
+Run the [x64 Setup executable](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-win-x64-setup.exe)
+to install for your account without administrator rights. Setup adds Sanson PDF to Start and
+**Open with**, and offers a desktop shortcut and an option to add `sanson-cli` to your user PATH.
+To uninstall, select **Sanson PDF** in **Settings → Apps**. Settings and signatures are kept.
+Windows may show a SmartScreen prompt because Setup is unsigned.
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\register.ps1
-```
+For portable use, extract the entire [ZIP](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-win-x64.zip)
+and run `sanson-pdf.exe`. The CLI is in `bin\sanson-cli.exe`.
 
-To verify the ZIP, compare the hash from `Get-FileHash .\Sanson-PDF-<version>-win-x64.zip`
-with the hash in the matching `.zip.sha256` file (letter case does not matter).
+To verify either download, run `Get-FileHash` on the downloaded file and compare the
+SHA-256 with the matching `.sha256` file from the release.
 
-The DMGs and ZIPs are stored with Git LFS. Download the actual file from GitHub,
+The [Windows bundles](windows/) and DMGs committed here are stored with Git LFS. Download the actual file from GitHub,
 or install Git LFS and run `git lfs pull` from your clone.
 
 ## Preparing a release
@@ -34,7 +34,7 @@ workspace version in `Cargo.toml`, update `Cargo.lock`, and install the platform
 build prerequisites listed in the [main README](../README.md).
 
 - **macOS:** Install Python 3.11 or later for DMG packaging, then run `make release`. To replace an existing version, run `make release FORCE=1`.
-- **Windows:** Run `cargo run --locked -p xtask -- release`. To replace an existing
+- **Windows:** Install Inno Setup 6 and run `cargo run --locked -p xtask -- release`. To replace an existing
   version, set `$env:FORCE = '1'` in PowerShell before rerunning the command and
   clear it afterward with `Remove-Item Env:FORCE`.
 

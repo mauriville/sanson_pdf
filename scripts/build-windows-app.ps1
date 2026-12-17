@@ -1,12 +1,12 @@
 param(
     [switch]$Install,
     [string]$Version,
-    [string]$ArchiveName
+    [string]$ArchiveName,
+    [string]$InstallerName
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-& (Join-Path $PSScriptRoot "build-windows-core.ps1")
 
 $parent = Join-Path $root "target/bundle"
 $bundle = Join-Path $parent "Sanson PDF"
@@ -15,6 +15,21 @@ $stageArchive = "$stage.zip"
 $project = Join-Path $root "windows/SansonPDF/SansonPDF.csproj"
 $versionArgs = @()
 if ($Version) { $versionArgs += "-p:Version=$Version" }
+$setupStage = "$stage-setup"
+if ($Install -and !$InstallerName) { throw "-Install requires -InstallerName." }
+if ($InstallerName) {
+    if (!$Version) { throw "-InstallerName requires -Version." }
+    $compiler = Get-Command ISCC.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $iscc = $compiler.Source
+    if (!$iscc) {
+        $iscc = @(
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+        ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    }
+    if (!$iscc) { throw "Install Inno Setup 6 to build the Windows installer." }
+}
+& (Join-Path $PSScriptRoot "build-windows-core.ps1")
 try {
     dotnet publish $project -c Release -r win-x64 --self-contained true -o $stage @versionArgs
     if ($LASTEXITCODE -ne 0) { throw "WinUI publish failed." }
@@ -30,9 +45,23 @@ try {
     foreach ($file in @("sanson-pdf.exe", "sanson_ffi.dll", "pdfium.dll", "coreclr.dll", "Microsoft.UI.Xaml.dll")) {
         if (!(Test-Path -LiteralPath (Join-Path $stage $file))) { throw "Publish is missing $file." }
     }
-    Copy-Item -LiteralPath (Join-Path $root "packaging/windows/register.ps1") -Destination $stage
+    Push-Location $root
+    try {
+        cargo build --locked -p sanson-cli --release --target x86_64-pc-windows-msvc --target-dir target
+        if ($LASTEXITCODE -ne 0) { throw "sanson-cli build failed." }
+    } finally {
+        Pop-Location
+    }
+    $cliDir = Join-Path $stage "bin"
+    New-Item -ItemType Directory -Path $cliDir | Out-Null
+    Copy-Item -LiteralPath (Join-Path $root "target/x86_64-pc-windows-msvc/release/sanson-cli.exe"), (Join-Path $stage "pdfium.dll") -Destination $cliDir
     if ($ArchiveName) {
         Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $stageArchive -CompressionLevel Optimal
+    }
+    if ($InstallerName) {
+        $setupName = [IO.Path]::GetFileNameWithoutExtension($InstallerName)
+        & $iscc "/DAppVersion=$Version" "/DPayloadDir=$stage" "/DBundleDir=$setupStage" "/DSetupName=$setupName" (Join-Path $root "packaging/windows/sanson-pdf.iss")
+        if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed." }
     }
 
     if (Test-Path -LiteralPath $bundle) {
@@ -45,8 +74,17 @@ try {
         Move-Item -LiteralPath $stageArchive -Destination $archive -Force
         Write-Host "Portable Windows ZIP: $archive"
     }
-    if ($Install) { & (Join-Path $bundle "register.ps1") }
+    if ($InstallerName) {
+        $installer = Join-Path $parent $InstallerName
+        Move-Item -LiteralPath (Join-Path $setupStage $InstallerName) -Destination $installer -Force
+        Write-Host "Windows installer: $installer"
+    }
+    if ($Install) {
+        $setup = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+        if ($setup.ExitCode -ne 0) { throw "Windows setup failed with exit code $($setup.ExitCode)." }
+    }
 } finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     if (Test-Path -LiteralPath $stageArchive) { Remove-Item -LiteralPath $stageArchive -Force }
+    if (Test-Path -LiteralPath $setupStage) { Remove-Item -LiteralPath $setupStage -Recurse -Force }
 }

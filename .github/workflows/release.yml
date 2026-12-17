@@ -33,7 +33,7 @@ jobs:
           retention-days: 30
 
   windows:
-    name: Native WinUI portable bundle
+    name: Native WinUI installer and portable bundle
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -48,12 +48,22 @@ jobs:
       - name: Install UniFFI C# generator
         shell: pwsh
         run: cargo install uniffi-bindgen-cs --locked --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag 'v0.12.1+v0.32.2'
-      - name: Build native WinUI app and portable ZIP
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          if (!(Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and
+              !(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.7.3 -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Build native WinUI installer and portable ZIP
         run: cargo run --locked -p xtask -- windows-release
       - uses: actions/upload-artifact@v4
         with:
           name: sanson-pdf-windows-x64
-          path: target/bundle/Sanson-PDF-*-win-x64.zip
+          path: |
+            target/bundle/Sanson-PDF-*-win-x64.zip
+            target/bundle/Sanson-PDF-*-win-x64-setup.exe
           if-no-files-found: error
           retention-days: 30
 
@@ -80,22 +90,27 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           mac="Sanson-PDF-$version-mac-universal.dmg"
           win="Sanson-PDF-$version-win-x64.zip"
+          setup="Sanson-PDF-$version-win-x64-setup.exe"
           mac_latest="Sanson-PDF-mac-universal.dmg"
           win_latest="Sanson-PDF-win-x64.zip"
+          setup_latest="Sanson-PDF-win-x64-setup.exe"
 
-          if [[ ! -f "$mac" || ! -f "$win" ]]; then
+          if [[ ! -f "$mac" || ! -f "$win" || ! -f "$setup" ]]; then
             echo "::error::The tag must match the workspace version used to build both bundles."
             exit 1
           fi
 
           sha256sum "$mac" > "$mac.sha256"
           sha256sum "$win" > "$win.sha256"
+          sha256sum "$setup" > "$setup.sha256"
           cp "$mac" "$mac_latest"
           cp "$win" "$win_latest"
+          cp "$setup" "$setup_latest"
 
           release_flags=()
           if [[ "${version%%+*}" == *-* ]]; then
             release_flags+=(--prerelease)
           fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
-            "${release_flags[@]}" "$mac" "$mac.sha256" "$win" "$win.sha256" "$mac_latest" "$win_latest"
+            "${release_flags[@]}" "$mac" "$mac.sha256" "$win" "$win.sha256" "$setup" "$setup.sha256" \
+            "$mac_latest" "$win_latest" "$setup_latest"

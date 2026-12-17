@@ -7,24 +7,21 @@ on Windows. Release artifacts package these native apps.
 
 ### Install for personal use
 
-After setting up the build prerequisites below, run:
+After setting up the build prerequisites below and installing Inno Setup 6, run:
 
 ```powershell
 cargo run --locked -p xtask -- windows-install
 ```
 
-This builds a self-contained copy under `target\bundle\Sanson PDF` and installs it for the
-current Windows user. Launch **Sanson PDF** from Start or select it in Explorer's **Open with**.
-To set it up on another Windows PC, copy the entire bundle folder there, open PowerShell in
-that folder, and run the command below. The second PC does not need the .NET SDK or Rust.
+This builds and runs Setup silently for the current Windows user. Launch **Sanson PDF**
+from Start or select it in Explorer's **Open with**. To build Setup without running it, use
+`cargo run --locked -p xtask -- windows-installer`. Run that `.exe` interactively to choose
+the desktop shortcut or add `sanson-cli` to your user PATH. You can also copy Setup to
+another Windows PC; it doesn't need the .NET SDK, Rust, or Inno Setup.
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\register.ps1
-```
-
-Run the same command from a newer bundle to update, with Sanson PDF closed. To remove it,
-pass `-Uninstall` to `register.ps1`. Settings and signatures are kept. To build the portable
-folder without installing it locally, use `cargo run --locked -p xtask -- windows-app`.
+Run a newer Setup to update. To uninstall, select **Sanson PDF** in **Settings → Apps**.
+Settings and signatures are kept. Use `cargo run --locked -p xtask -- windows-app` to
+build just the unpacked portable folder.
 
 ### Build and test
 
@@ -132,7 +129,8 @@ The Windows icon is embedded in the executable at build time. The macOS bundle i
 
 macOS and Windows downloads and instructions are in [`releases/`](releases/).
 On macOS, use `make release` to stage a DMG and checksum there for Git LFS.
-On Windows, use `cargo run --locked -p xtask -- release` to stage the x64 ZIP and checksum.
+On Windows, use `cargo run --locked -p xtask -- release` to stage the x64 installer,
+portable ZIP, and their checksums.
 
 For local use on macOS, build the universal Release app and styled DMG. Packaging requires
 Python 3.11 or later. The first build installs the pinned DMG tooling into
@@ -149,13 +147,14 @@ The app is ad-hoc signed and is not notarized; see the [first-launch steps](rele
 for downloaded copies. To update the installer artwork, edit `assets/dmg/background.svg`
 and regenerate the two PNGs with `cargo run --locked -p xtask -- dmg-background`.
 
-On Windows, run `cargo run --locked -p xtask -- windows-release` to build
-`target/bundle/Sanson-PDF-<version>-win-x64.zip`. To build and install the native WinUI app
-for the current user, run `cargo run --locked -p xtask -- windows-install`.
+Install Inno Setup 6 for Windows packaging (`winget install --id JRSoftware.InnoSetup --scope user`).
+Run `cargo run --locked -p xtask -- windows-release` to build `Sanson-PDF-<version>-win-x64-setup.exe`
+and `Sanson-PDF-<version>-win-x64.zip` under `target/bundle/`. Both include the
+self-contained WinUI app, `bin\sanson-cli.exe`, and PDFium.
 
-The workflow uploads the native Mac DMG and a Windows x64 ZIP containing the self-contained
-WinUI app plus its per-user `register.ps1` installer. Pushing a `v<version>` tag that matches
-the workspace version also publishes both bundles and their SHA-256 checksums to
+The workflow uploads the native Mac DMG, Windows per-user installer, and portable ZIP.
+Pushing a `v<version>` tag that matches the workspace version publishes all three
+artifacts and their SHA-256 checksums to
 [GitHub Releases](https://github.com/mauriville/sanson_pdf/releases). The
 [website](https://mauriville.github.io/sanson_pdf/) links to the latest stable release.
 Neither platform artifact is currently code-signed for public distribution.

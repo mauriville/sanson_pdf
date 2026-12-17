@@ -88,16 +88,16 @@ function Download() {
         <ol><li>Open the DMG and drag Sanson PDF to Applications.</li><li>Open Sanson PDF from Applications. If macOS blocks it, dismiss the alert.</li><li>Choose <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> if the first launch was blocked.</li></ol>
       </section>
       <section className={preferred === "windows" ? "preferred" : undefined}>
-        <h2>Windows</h2><p>Windows x64 · Portable ZIP</p>
-        <a className="action" href={`${releases}/download/Sanson-PDF-win-x64.zip`}>Download ZIP</a>
-        <ol><li>Extract the entire ZIP, then launch <code>sanson-pdf.exe</code>.</li><li>Windows may show SmartScreen because the app is unsigned.</li></ol>
-        <p>For optional Start and Open with shortcuts, run this in PowerShell from the extracted folder:</p>
-        <Code>{String.raw`powershell -NoProfile -ExecutionPolicy Bypass -File .\register.ps1`}</Code>
+        <h2>Windows</h2><p>Windows x64 · No admin rights required</p>
+        <a className="action" href={`${releases}/download/Sanson-PDF-win-x64-setup.exe`}>Download installer</a>
+        <ol><li>Run Setup. Windows may show a SmartScreen prompt because the installer is unsigned.</li><li>Open Sanson PDF from Start. Setup also includes <code>sanson-cli</code>.</li></ol>
+        <p><a href={`${releases}/download/Sanson-PDF-win-x64.zip`}>Portable ZIP</a> · Extract the entire ZIP and run <code>sanson-pdf.exe</code>.</p>
       </section>
     </div>
     <details><summary>Verify your download</summary>
       <p>Compare the resulting SHA-256 with the checksum on the <a href={releases}>latest release</a>.</p>
       <Code>shasum -a 256 Sanson-PDF-mac-universal.dmg</Code>
+      <Code>{String.raw`Get-FileHash .\Sanson-PDF-win-x64-setup.exe`}</Code>
       <Code>{String.raw`Get-FileHash .\Sanson-PDF-win-x64.zip`}</Code>
     </details>
   </>;
