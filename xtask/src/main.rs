@@ -12,6 +12,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             generate_icons()?;
             println!("Generated Windows and macOS icons in assets/app-icon/");
         }
+        #[cfg(target_os = "macos")]
+        Some("dmg-background") => generate_dmg_background()?,
         Some(
             command @ ("windows-core" | "windows-app" | "windows-install" | "windows-release"),
         ) => {
@@ -91,6 +93,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         _ => {
             eprintln!("Usage: cargo run -p xtask -- icons");
             eprintln!("Usage: cargo run -p xtask -- mac-release");
+            eprintln!("Usage: cargo run -p xtask -- dmg-background");
             eprintln!("Usage: cargo run -p xtask -- release");
             eprintln!("Usage: cargo run -p xtask -- windows-core");
             eprintln!("Usage: cargo run -p xtask -- windows-app");
@@ -174,6 +177,28 @@ fn generate_icons() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn generate_dmg_background() -> Result<(), Box<dyn Error>> {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/dmg");
+    let mut options = resvg::usvg::Options::default();
+    let fonts = options.fontdb_mut();
+    for font in ["Arial.ttf", "Arial Bold.ttf"] {
+        fonts.load_font_file(Path::new("/System/Library/Fonts/Supplemental").join(font))?;
+    }
+    let background =
+        resvg::usvg::Tree::from_data(&fs::read(assets.join("background.svg"))?, &options)?;
+    let width = background.size().width() as u32;
+    fs::write(
+        assets.join("background.png"),
+        render_png(&background, width)?,
+    )?;
+    fs::write(
+        assets.join("background@2x.png"),
+        render_png(&background, width * 2)?,
+    )?;
+    Ok(())
+}
+
 fn parse_svg(data: &[u8]) -> Result<resvg::usvg::Tree, Box<dyn Error>> {
     Ok(resvg::usvg::Tree::from_data(
         data,
@@ -182,9 +207,10 @@ fn parse_svg(data: &[u8]) -> Result<resvg::usvg::Tree, Box<dyn Error>> {
 }
 
 fn render_png(tree: &resvg::usvg::Tree, size: u32) -> Result<Vec<u8>, Box<dyn Error>> {
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)
-        .ok_or_else(|| std::io::Error::other("could not allocate icon image"))?;
     let scale = size as f32 / tree.size().width();
+    let height = (tree.size().height() * scale).round() as u32;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size, height)
+        .ok_or_else(|| std::io::Error::other("could not allocate image"))?;
     resvg::render(
         tree,
         resvg::tiny_skia::Transform::from_scale(scale, scale),

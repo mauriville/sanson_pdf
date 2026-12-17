@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="420" viewBox="0 0 660 420">
+  <defs>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#eef4ff"/>
+      <stop offset="1" stop-color="#f9fbff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#paper)" d="M0 0h660v420H0z"/>
+  <path fill="#245cb6" d="M292 191h63l-13-13 4-4 20 20-20 20-4-4 13-13h-63z"/>
+  <g text-anchor="middle" font-family="Arial" fill="#122746">
+    <text x="330" y="46" font-size="13" font-weight="bold" letter-spacing="2">SANSON PDF</text>
+    <text x="330" y="86" font-size="28" font-weight="bold">Drag Sanson PDF to Applications</text>
+    <rect x="40" y="304" width="580" height="88" rx="14" fill="#e3edff"/>
+    <text x="330" y="333" font-size="15" font-weight="bold">First launch blocked?</text>
+    <text x="330" y="355" font-size="14">Open Sanson PDF from Applications first, then go to</text>
+    <text x="330" y="375" font-size="14">System Settings → Privacy &amp; Security → Open Anyway</text>
+  </g>
+</svg>

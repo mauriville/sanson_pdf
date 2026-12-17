@@ -134,7 +134,9 @@ macOS and Windows downloads and instructions are in [`releases/`](releases/).
 On macOS, use `make release` to stage a DMG and checksum there for Git LFS.
 On Windows, use `cargo run --locked -p xtask -- release` to stage the x64 ZIP and checksum.
 
-For local use on macOS, build the universal Release app and ad-hoc signed DMG:
+For local use on macOS, build the universal Release app and styled DMG. Packaging requires
+Python 3.11 or later. The first build installs the pinned DMG tooling into
+`target/dmgbuild-venv` from PyPI.
 
 ```sh
 ./scripts/get-pdfium.sh
@@ -142,8 +144,10 @@ make dmg
 ```
 
 The DMG is `target/bundle/Sanson-PDF-<version>-mac-universal.dmg`. It contains the
-SwiftUI app for Apple Silicon and Intel, bundled PDFium, and an Applications shortcut. It is
-ad-hoc signed and is not notarized, so downloaded copies will require Gatekeeper approval.
+SwiftUI app for Apple Silicon and Intel, bundled PDFium, and an Applications shortcut.
+The app is ad-hoc signed and is not notarized; see the [first-launch steps](releases/README.md#macos)
+for downloaded copies. To update the installer artwork, edit `assets/dmg/background.svg`
+and regenerate the two PNGs with `cargo run --locked -p xtask -- dmg-background`.
 
 On Windows, run `cargo run --locked -p xtask -- windows-release` to build
 `target/bundle/Sanson-PDF-<version>-win-x64.zip`. To build and install the native WinUI app

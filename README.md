@@ -21,7 +21,7 @@ Visual signatures are image stamps. They do not certify a PDF or provide cryptog
 
 | Platform | Download | Install |
 | --- | --- | --- |
-| macOS 14+ (Apple Silicon and Intel) | [Universal DMG](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-mac-universal.dmg) | Open the DMG and drag **Sanson PDF** to **Applications**. If Gatekeeper blocks the ad-hoc signed app, go to **System Settings → Privacy & Security → Open Anyway**. |
+| macOS 14+ (Apple Silicon and Intel) | [Universal DMG](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-mac-universal.dmg) | Open the DMG, drag **Sanson PDF** to **Applications**, then launch it from there. If macOS blocks the first launch, dismiss the alert and choose **System Settings → Privacy & Security → Open Anyway**. |
 | Windows x64 | [Portable ZIP](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-win-x64.zip) | Extract the entire folder, then run `sanson-pdf.exe`. Windows may show a SmartScreen prompt because the app is unsigned. |
 
 See the [release folder](releases/) for checksum verification and the optional Windows Start menu and **Open with** setup. The binaries checked into that folder use Git LFS; the download links above do not require it.

@@ -5,7 +5,8 @@
 The [macOS downloads](macos/) are universal disk images for Apple Silicon and Intel Macs running macOS 14 or later.
 
 1. Download the newest `.dmg`, open it, and drag **Sanson PDF** to **Applications**.
-2. Open **Sanson PDF** from Applications. The app is ad-hoc signed and is not notarized. If macOS blocks it, go to **System Settings → Privacy & Security → Open Anyway** and confirm.
+2. Open **Sanson PDF** from Applications. If macOS blocks the first launch, dismiss the alert.
+3. Go to **System Settings → Privacy & Security**, click **Open Anyway** for Sanson PDF, and confirm. The option appears after the blocked launch because the app is ad-hoc signed and not notarized.
 
 To verify a download, put the `.dmg` and its `.dmg.sha256` file in the same directory, then run `shasum -a 256 -c <filename>.dmg.sha256` from that directory.
 
@@ -32,7 +33,7 @@ Install Git LFS and run `git lfs install --local` in this repository. Bump the
 workspace version in `Cargo.toml`, update `Cargo.lock`, and install the platform
 build prerequisites listed in the [main README](../README.md).
 
-- **macOS:** Run `make release`. To replace an existing version, run `make release FORCE=1`.
+- **macOS:** Install Python 3.11 or later for DMG packaging, then run `make release`. To replace an existing version, run `make release FORCE=1`.
 - **Windows:** Run `cargo run --locked -p xtask -- release`. To replace an existing
   version, set `$env:FORCE = '1'` in PowerShell before rerunning the command and
   clear it afterward with `Remove-Item Env:FORCE`.

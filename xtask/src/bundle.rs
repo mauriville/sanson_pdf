@@ -40,26 +40,7 @@ fn run(root: &Path, command: &mut Command) -> Result<(), Box<dyn Error>> {
 }
 
 #[cfg(target_os = "macos")]
-fn recreate_dir(path: &Path) -> Result<(), Box<dyn Error>> {
-    remove_if_exists(path)?;
-    fs::create_dir_all(path)?;
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn remove_if_exists(path: &Path) -> Result<(), Box<dyn Error>> {
-    if path.is_dir() {
-        fs::remove_dir_all(path)?;
-    } else if path.exists() {
-        fs::remove_file(path)?;
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
 fn bundle_mac() -> Result<(), Box<dyn Error>> {
-    use std::os::unix::fs::symlink;
-
     let root = workspace_root()?;
     let app = root.join("target/apple-app/Build/Products/Release/Sanson PDF.app");
     let bundle_dir = root.join("target/bundle");
@@ -71,27 +52,51 @@ fn bundle_mac() -> Result<(), Box<dyn Error>> {
             .arg(&app),
     )?;
 
+    let venv = root.join("target/dmgbuild-venv");
+    let python = venv.join("bin/python");
+    if !python.is_file() {
+        run(
+            &root,
+            Command::new("python3").args(["-m", "venv"]).arg(&venv),
+        )?;
+    }
+    run(
+        &root,
+        Command::new(&python)
+            .args([
+                "-m",
+                "pip",
+                "--disable-pip-version-check",
+                "install",
+                "--only-binary=:all:",
+                "-r",
+            ])
+            .arg("packaging/macos/requirements.txt"),
+    )?;
+
     let dmg_name = crate::release::artifact_name();
     let dmg = bundle_dir.join(&dmg_name);
-    remove_if_exists(&dmg)?;
-    let dmg_stage = bundle_dir.join("mac-dmg-stage");
-    recreate_dir(&dmg_stage)?;
+    let staging = tempfile::tempdir_in(&bundle_dir)?;
+    let staged_dmg = staging.path().join(dmg_name);
     run(
         &root,
-        Command::new("ditto")
-            .arg(&app)
-            .arg(dmg_stage.join("Sanson PDF.app")),
+        Command::new(&python)
+            .args([
+                "-m",
+                "dmgbuild",
+                "-s",
+                "packaging/macos/dmg-settings.py",
+                "-D",
+            ])
+            .arg(format!("app={}", app.display()))
+            .arg("Sanson PDF")
+            .arg(&staged_dmg),
     )?;
-    symlink("/Applications", dmg_stage.join("Applications"))?;
     run(
         &root,
-        Command::new("hdiutil")
-            .args(["create", "-volname", "Sanson PDF", "-srcfolder"])
-            .arg(&dmg_stage)
-            .args(["-ov", "-format", "UDZO"])
-            .arg(&dmg),
+        Command::new("hdiutil").arg("verify").arg(&staged_dmg),
     )?;
-    remove_if_exists(&dmg_stage)?;
+    fs::rename(staged_dmg, &dmg)?;
 
     println!("Created {}", app.display());
     println!("Created {}", dmg.display());

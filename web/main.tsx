@@ -85,7 +85,7 @@ function Download() {
       <section className={preferred === "mac" ? "preferred" : undefined}>
         <h2>macOS</h2><p>macOS 14 or later · Apple Silicon and Intel</p>
         <a className="action" href={`${releases}/download/Sanson-PDF-mac-universal.dmg`}>Download DMG</a>
-        <ol><li>Open the DMG and drag Sanson PDF to Applications.</li><li>If macOS blocks the first launch, go to <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>.</li></ol>
+        <ol><li>Open the DMG and drag Sanson PDF to Applications.</li><li>Open Sanson PDF from Applications. If macOS blocks it, dismiss the alert.</li><li>Choose <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> if the first launch was blocked.</li></ol>
       </section>
       <section className={preferred === "windows" ? "preferred" : undefined}>
         <h2>Windows</h2><p>Windows x64 · Portable ZIP</p>
