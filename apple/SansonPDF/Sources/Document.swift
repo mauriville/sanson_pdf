@@ -24,7 +24,7 @@ final class SansonDocument: NSDocument {
         viewer.sessionChanged = { [weak self] session in
             self?.writeState.withLock { $0.session = session }
         }
-        let window = ViewerWindow(model: viewer)
+        let window = ViewerWindow(model: viewer, remembersSize: true)
         viewer.didChange = { [weak self, weak window] dirty in
             if let count = window?.model.info?.pageCount {
                 window?.subtitle = count == 1 ? "1 page" : "\(count) pages"

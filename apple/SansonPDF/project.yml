@@ -32,7 +32,7 @@ targets:
         CFBundleDocumentTypes:
           - CFBundleTypeName: PDF
             CFBundleTypeRole: Editor
-            LSHandlerRank: Alternate
+            LSHandlerRank: Default
             LSItemContentTypes: [com.adobe.pdf]
             NSDocumentClass: SansonDocument
           - CFBundleTypeName: Images

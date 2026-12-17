@@ -26,6 +26,8 @@ Visual signatures are image stamps. They do not certify a PDF or provide cryptog
 
 See the [release folder](releases/) for checksum verification and the optional Windows Start menu and **Open with** setup. The binaries checked into that folder use Git LFS; the download links above do not require it.
 
+On macOS, choose **Sanson PDF → Settings → Make Default…** to open PDFs in Sanson PDF by default. You can also select a PDF in Finder and choose **Get Info → Open with → Sanson PDF → Change All…**.
+
 ## Build from source
 
 ### macOS

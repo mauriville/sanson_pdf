@@ -201,7 +201,7 @@ final class ViewerWindow: NSWindow {
     let model: ViewerModel
     private var document: NSDocument? { windowController?.document as? NSDocument }
 
-    init(model: ViewerModel) {
+    init(model: ViewerModel, remembersSize: Bool = false) {
         self.model = model
         super.init(contentRect: NSRect(x: 0, y: 0, width: 1050, height: 760),
                    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -210,8 +210,44 @@ final class ViewerWindow: NSWindow {
         tabbingIdentifier = "SansonPDF"
         tabbingMode = .preferred
         toolbarStyle = .unified
-        contentViewController = NSHostingController(rootView: ViewerView(model: model))
-        center()
+        let hostingController = NSHostingController(rootView: ViewerView(model: model))
+        hostingController.sizingOptions = []
+        contentViewController = hostingController
+
+        let previousWindow = NSApplication.shared.orderedWindows
+            .compactMap { $0 as? ViewerWindow }
+            .first { $0.isVisible && $0.document != nil }
+        if let screen = previousWindow?.screen ?? NSScreen.main {
+            let visible = screen.visibleFrame
+            let defaultSize = NSSize(width: min(1600, max(900, visible.width * 0.75)),
+                                     height: max(650, visible.height * 0.9))
+            let savedSize = remembersSize
+                ? UserDefaults.standard.string(forKey: Preferences.viewerWindowSize).map(NSSizeFromString)
+                : nil
+            let preferred = savedSize ?? defaultSize
+            let width = min(visible.width, max(minSize.width, preferred.width))
+            let height = min(visible.height, max(minSize.height, preferred.height))
+            var origin = NSPoint(x: visible.midX - width / 2, y: visible.midY - height / 2)
+            if remembersSize, let previousWindow, !previousWindow.styleMask.contains(.fullScreen) {
+                let previous = previousWindow.frame
+                let offset = NSPoint(x: previous.minX + 24, y: previous.maxY - height - 24)
+                if visible.contains(NSRect(origin: offset, size: NSSize(width: width, height: height))) {
+                    origin = offset
+                }
+            }
+            setFrame(NSRect(x: origin.x, y: origin.y, width: width, height: height), display: false)
+        } else {
+            center()
+        }
+        if remembersSize {
+            NotificationCenter.default.addObserver(self, selector: #selector(rememberWindowSize(_:)),
+                                                   name: NSWindow.didEndLiveResizeNotification, object: self)
+        }
+    }
+
+    @objc private func rememberWindowSize(_ notification: Notification) {
+        guard !styleMask.contains(.fullScreen) else { return }
+        UserDefaults.standard.set(NSStringFromSize(frame.size), forKey: Preferences.viewerWindowSize)
     }
 
     @objc func zoomIn(_ sender: Any?) { model.command = .zoomBy(1.2) }
