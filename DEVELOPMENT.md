@@ -237,7 +237,7 @@ includes `merge`, `to-images`, `crop`, and `repair` subcommands; run
 
 The [macOS screenshots](screenshots/macos/) use the [studio guide](test-files/demo/harbor-street-studio.pdf) and [interactive form fixture](test-files/form-sample.pdf) in macOS dark mode.
 
-The [Windows screenshot](screenshots/windows-m0.png) shows the original viewer layout.
+The [Windows screenshot](screenshots/windows/viewer.png) shows the WinUI viewer with a multipage PDF.
 
 ## PDFium licensing
 

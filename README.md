@@ -2,11 +2,11 @@
 
 Read, edit, and sign PDFs locally on **macOS** and **Windows**. Sanson PDF is a free, open-source desktop app built around a shared Rust and PDFium engine.
 
-**[Download](https://github.com/mauriville/sanson_pdf/releases/latest)** · **[Website](https://mauriville.github.io/sanson_pdf/)** · **[Release folder](releases/)** · **[Developer guide](DEVELOPMENT.md)**
+**[Download](https://mauriville.github.io/sanson_pdf/#/download)** · **[Website](https://mauriville.github.io/sanson_pdf/)** · **[Release folder](releases/)** · **[Developer guide](DEVELOPMENT.md)**
 
 ![Sanson PDF in macOS dark mode, showing a studio guide with page thumbnails and a draft watermark](screenshots/macos/viewer.png)
 
-[See form filling on macOS](screenshots/macos/form.png) · [See Sanson PDF on Windows](screenshots/windows-m0.png)
+[See form filling on macOS](screenshots/macos/form.png) · [See Sanson PDF on Windows](screenshots/windows/viewer.png)
 
 ## What you can do
 
@@ -21,8 +21,8 @@ Visual signatures are image stamps. They do not certify a PDF or provide cryptog
 
 | Platform | Download | Install |
 | --- | --- | --- |
-| macOS 14+ (Apple Silicon and Intel) | [Universal DMG](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-mac-universal.dmg) | Open the DMG, drag **Sanson PDF** to **Applications**, then launch it from there. If macOS blocks the first launch, dismiss the alert and choose **System Settings → Privacy & Security → Open Anyway**. |
-| Windows x64 | [Installer](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-win-x64-setup.exe) · [Portable ZIP](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-win-x64.zip) | Run Setup to install for your account without admin rights. Windows may show a SmartScreen prompt because the installer is unsigned. |
+| macOS 14+ (Apple Silicon and Intel) | [Universal DMG](https://media.githubusercontent.com/media/mauriville/sanson_pdf/main/releases/macos/Sanson-PDF-0.1.0-mac-universal.dmg) | Open the DMG, drag **Sanson PDF** to **Applications**, then launch it from there. If macOS blocks the first launch, dismiss the alert and choose **System Settings → Privacy & Security → Open Anyway**. |
+| Windows x64 | [Installer](https://media.githubusercontent.com/media/mauriville/sanson_pdf/main/releases/windows/Sanson-PDF-0.1.0-win-x64-setup.exe) · [Portable ZIP](https://media.githubusercontent.com/media/mauriville/sanson_pdf/main/releases/windows/Sanson-PDF-0.1.0-win-x64.zip) | Run Setup to install for your account without admin rights. Windows may show a SmartScreen prompt because the installer is unsigned. |
 
 See the [release folder](releases/) for installation and checksum verification. The binaries checked into that folder use Git LFS; the download links above do not require it.
 

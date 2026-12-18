@@ -12,7 +12,7 @@ To verify a download, put the `.dmg` and its `.dmg.sha256` file in the same dire
 
 ## Windows
 
-Run the [x64 Setup executable](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-win-x64-setup.exe)
+Run the [x64 Setup executable](https://media.githubusercontent.com/media/mauriville/sanson_pdf/main/releases/windows/Sanson-PDF-0.1.0-win-x64-setup.exe)
 to install for your account without administrator rights. Setup adds Sanson PDF to Start and
 **Open with**, and offers a desktop shortcut and an option to add `sanson-cli` to your user PATH.
 To uninstall, select **Sanson PDF** in **Settings → Apps**. Settings and signatures are kept.
@@ -22,7 +22,7 @@ To make Sanson PDF the default for `.pdf` files, select the option on Setup’s 
 or open **File → Settings → Make Default…** in the installed app. In Windows Settings,
 choose **Sanson PDF** for `.pdf`.
 
-For portable use, extract the entire [ZIP](https://github.com/mauriville/sanson_pdf/releases/latest/download/Sanson-PDF-win-x64.zip)
+For portable use, extract the entire [ZIP](https://media.githubusercontent.com/media/mauriville/sanson_pdf/main/releases/windows/Sanson-PDF-0.1.0-win-x64.zip)
 and run `sanson-pdf.exe`. The CLI is in `bin\sanson-cli.exe`.
 
 To verify either download, run `Get-FileHash` on the downloaded file and compare the
